@@ -414,8 +414,18 @@ static void testEncodeAndApi() {
   CHECK(ac_surface_prepare(ctx, 99, 1, 1, 1, &pw, &ph, &resized) == 2);   // an unknown id creates
   float scale = 0;
   CHECK(ac_surface_info(ctx, id, &pw, &ph, &scale) == 1 && scale == 2);
+  // a surface's own draw list: one drawImage of all of it, at the origin, opaque
+  ac_drawlist whole;
+  ac_surface_draw(ctx, id, &whole);
+  CHECK(whole.wordCount == 12 && whole.stringCount == 0);
+  if (whole.wordCount == 12) {
+    const float expected[12] = { (float)Draw::DRAW_IMAGE, 10, (float)id, 0, 0, 20, 100, 0, 0, 20, 100, 1 };
+    CHECK(std::memcmp(whole.words, expected, sizeof(expected)) == 0);
+  }
   ac_surface_remove(ctx, id);
   CHECK(ac_surface_info(ctx, id, &pw, &ph, &scale) == 0);
+  ac_surface_draw(ctx, id, &whole);   // an unknown surface: nothing to draw
+  CHECK(whole.wordCount == 0);
   const float cmd[] = { (float)Op::FILL_RECT, 0, 0, 1, 1 };
   ac_drawlist list;
   CHECK(ac_interpret(ctx, cmd, 5, nullptr, 0, 1, &list) == 1 && list.wordCount > 0);

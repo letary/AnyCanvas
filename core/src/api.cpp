@@ -139,6 +139,17 @@ int ac_surface_info(const ac_context* ctx, int32_t id, int32_t* pw, int32_t* ph,
   return 1;
 }
 
+void ac_surface_draw(ac_context* ctx, int32_t id, ac_drawlist* out) {
+  if (!ctx) return;
+  ctx->list.clear();
+  auto it = ctx->surfaces.find(id);
+  if (it != ctx->surfaces.end()) {
+    const float w = (float)it->second.pw, h = (float)it->second.ph;
+    ctx->list.drawImage(id, 0, 0, w, h, 0, 0, w, h, 1.0f);
+  }
+  ctx->expose(out);
+}
+
 void ac_surface_remove(ac_context* ctx, int32_t id) { ctx->surfaces.erase(id); }
 void ac_surface_clear(ac_context* ctx) { ctx->surfaces.clear(); ctx->nextSurface = 1; }
 

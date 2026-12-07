@@ -77,6 +77,10 @@ AC_API int32_t ac_surface_prepare(ac_context* ctx, int32_t id, float w, float h,
 AC_API int32_t ac_surface_add(ac_context* ctx, int32_t pw, int32_t ph, float scale);
 // 1 with the sizes filled, 0 for an unknown id.
 AC_API int ac_surface_info(const ac_context* ctx, int32_t id, int32_t* pw, int32_t* ph, float* scale);
+// The draw list that paints ALL of surface `id` at the origin, pixel for pixel, opaque: one drawImage
+// of its pw × ph device px — what a snapshot of a surface is painted with into another of its size.
+// An unknown id gives an empty list.
+AC_API void ac_surface_draw(ac_context* ctx, int32_t id, ac_drawlist* out);
 AC_API void ac_surface_remove(ac_context* ctx, int32_t id);
 // Drop every surface (a project switch); the host frees its pixels alongside.
 AC_API void ac_surface_clear(ac_context* ctx);
