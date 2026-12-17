@@ -13,7 +13,7 @@ fn op(o: Op) -> f32 {
 
 fn run(cmd: &[f32], refs: &[&str], scale: f32) -> DrawList {
     let mut l = DrawList::new();
-    interpret(cmd, refs, scale, &mut l);
+    interpret(cmd, refs, [0, 0], scale, &mut l);
     l
 }
 
@@ -402,10 +402,10 @@ fn a_stream_ends_at_an_unknown_or_truncated_op() {
     let l = run(&[op(Op::FillRect), 0.0, 0.0, 1.0, 1.0, 999.0, op(Op::FillRect), 0.0, 0.0, 1.0, 1.0], &[], 1.0);
     assert_eq!(count(&l, Draw::FillPath), 1);
     let mut l = DrawList::new();
-    assert_eq!(interpret(&[op(Op::Save), op(Op::FillRect), 0.0, 0.0, 1.0], &[] as &[&str], 1.0, &mut l), 1);
+    assert_eq!(interpret(&[op(Op::Save), op(Op::FillRect), 0.0, 0.0, 1.0], &[] as &[&str], [0, 0], 1.0, &mut l), 1);
     assert_eq!(count(&l, Draw::Restore), 1);
     // A repeat count past the end is a truncated op, not a read past it.
-    assert_eq!(interpret(&[op(Op::Save), op(Op::LineDash), 3.0, 1.0, 2.0], &[] as &[&str], 1.0, &mut l), 1);
+    assert_eq!(interpret(&[op(Op::Save), op(Op::LineDash), 3.0, 1.0, 2.0], &[] as &[&str], [0, 0], 1.0, &mut l), 1);
 }
 
 /// A small deterministic generator: no dependency, the same words on every run.
@@ -451,7 +451,7 @@ fn random_streams_never_panic() {
                 words.push(if small { (rng.next() % 4) as f32 } else { rng.word() });
             }
         }
-        let ops = interpret(&words, &refs, 1.0, &mut l);
+        let ops = interpret(&words, &refs, [0, 0], 1.0, &mut l);
         assert!(ops <= words.len());
         let json = l.to_json();
         serde_json::from_str::<Value>(&json).unwrap_or_else(|e| panic!("{e}\n{words:?}\n{json}"));
@@ -525,5 +525,41 @@ fn json_of_malformed_lists() {
     let l = run(&[op(Op::FillGradient), 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 5.0, 2.0, 0.0, 0.0, 1.0, 1.0, op(Op::LineDash), 1.0, 2.0, op(Op::FillText), 2.0, 0.0, 0.0, 0.0, op(Op::StrokeText), 2.0, 0.0, 0.0, 0.0, op(Op::Arc), 0.0, 0.0, 5.0, 0.0, 3.0, 0.0, op(Op::Stroke)], &["#000", "#fff", "t"], 1.0);
     for n in 0..=l.words().len() {
         serde_json::from_str::<Value>(&json::dump(&l.words()[..n], l.strings())).unwrap();
+    }
+}
+
+/// A canvas of 392.727 × 181.818 units at 2 px per unit has a surface of 785 × 364 px: redrawing its
+/// own snapshot over the whole of it is a copy, px for px, at its size in units and at its size in px
+/// alike. Resampled, a drawing app's picture gets softer with every stroke it commits.
+#[test]
+fn a_canvas_redraws_its_own_snapshot_px_for_px() {
+    let blit = |w: f32, h: f32| {
+        let cmd = [op(Op::DrawImage), 7.0, 0.0, 0.0, 785.0, 364.0, 0.0, 0.0, w, h];
+        let mut l = DrawList::new();
+        interpret(&cmd, &[] as &[&str], [785, 364], 2.0, &mut l);
+        let cmds = commands(&l);
+        assert_eq!(cmds.len(), 1, "device px, so no transform");
+        assert_eq!(cmds[0]["src"], serde_json::json!([0, 0, 785, 364]));
+        cmds[0]["dst"].clone()
+    };
+    assert_eq!(blit(1080.0 / 2.75, 500.0 / 2.75), serde_json::json!([0, 0, 785, 364]));
+    assert_eq!(blit(785.0 / 2.0, 364.0 / 2.0), serde_json::json!([0, 0, 785, 364]));
+    assert_eq!(blit(393.0, 182.0), serde_json::json!([0, 0, 786, 364]), "a px larger is a real scale");
+}
+
+#[test]
+fn an_upright_image_is_in_device_px_and_a_turned_one_in_its_own_space() {
+    let image = [op(Op::DrawImage), 7.0, 0.0, 0.0, 10.0, 10.0, 1.0, 2.0, 5.2, 5.0];
+    // Scaled: not a copy, so not moved to whole px. The fill after it gets its transform back.
+    let cmd = [&[op(Op::Translate), 0.1, 0.0][..], &image, &[op(Op::ClearRect), 0.0, 0.0, 1.0, 1.0]].concat();
+    let cmds = commands(&run(&cmd, &[], 2.0));
+    let names: Vec<&str> = cmds.iter().map(|c| c["cmd"].as_str().unwrap()).collect();
+    assert_eq!(names, ["drawImage", "setTransform", "clearRect"]);
+    let dst: Vec<f64> = cmds[0]["dst"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!(dst.iter().zip([2.2, 4.0, 10.4, 10.0]).all(|(a, b)| near(*a, b, 1e-4)), "{dst:?}");
+    for turn in [&[op(Op::Rotate), 0.5][..], &[op(Op::Scale), -1.0, 1.0]] {
+        let cmds = commands(&run(&[turn, &image].concat(), &[], 2.0));
+        assert_eq!(cmds[0]["cmd"], "setTransform");
+        assert_eq!(cmds[1]["dst"][0], 1);
     }
 }

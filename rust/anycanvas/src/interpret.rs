@@ -7,15 +7,16 @@ use crate::spec::{FillRule, Gradient as GradientKind, LineCap, LineJoin, Op, Tex
 use crate::types::{Color, Font, Matrix, Paint, Stop, Stroke, TextRun, dashes};
 
 /// Replaces `out` with the drawing of `cmd`, whose string operands are indexes into `refs` (a missing
-/// one is ""). `scale` is the device px per unit. Returns the number of ops consumed: the stream ends
+/// one is ""). `size` is the surface's in device px, `scale` the device px per unit. Returns the number of ops consumed: the stream ends
 /// at the first unknown or truncated op, and what came before it is drawn.
-pub fn interpret<S: AsRef<str>>(cmd: &[f32], refs: &[S], scale: f32, out: &mut DrawList) -> usize {
+pub fn interpret<S: AsRef<str>>(cmd: &[f32], refs: &[S], size: [i32; 2], scale: f32, out: &mut DrawList) -> usize {
     out.clear();
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let base = Matrix::scaling(scale, scale);
     let mut it = Interpreter {
         refs,
         out,
+        size: size.map(|v| v as f32),
         base,
         st: State {
             ctm: base,
@@ -90,6 +91,8 @@ enum PathSpace {
 struct Interpreter<'a, S> {
     refs: &'a [S],
     out: &'a mut DrawList,
+    /// The surface's, device px.
+    size: [f32; 2],
     /// The device scale, which the app never sees: SET_TRANSFORM and RESET_TRANSFORM start from it.
     base: Matrix,
     st: State,
@@ -108,10 +111,30 @@ impl<S: AsRef<str>> Interpreter<'_, S> {
     }
 
     fn sync(&mut self) {
-        if self.painter_ctm != self.st.ctm {
-            self.out.set_transform(&self.st.ctm);
-            self.painter_ctm = self.st.ctm;
+        self.sync_to(self.st.ctm);
+    }
+
+    fn sync_to(&mut self, m: Matrix) {
+        if self.painter_ctm != m {
+            self.out.set_transform(&m);
+            self.painter_ctm = m;
         }
+    }
+
+    /// An upright image goes out in device px, and a 1:1 copy on whole ones: the painter then has
+    /// nothing to resample, so a canvas that redraws its own snapshot stays as sharp as it was.
+    fn draw_image(&mut self, surface: i32, src: [f32; 4], dst: [f32; 4]) {
+        let (src, dst) = match device_rect(&self.st.ctm, dst) {
+            Some(rect) => {
+                self.sync_to(Matrix::IDENTITY);
+                copy_rects(src, rect, self.size).unwrap_or((src, rect))
+            }
+            None => {
+                self.sync();
+                (src, dst)
+            }
+        };
+        self.out.draw_image(surface, src, dst, self.st.alpha);
     }
 
     // ---- the current path ----
@@ -266,12 +289,33 @@ impl<S: AsRef<str>> Interpreter<'_, S> {
             Op::StrokeText => self.with_text(a, |out, st, run| out.stroke_text(run, &st.stroke_style, &st.stroke, st.alpha)),
             Op::DrawImage => {
                 if a[0] >= 1.0 && a[3] > 0.0 && a[4] > 0.0 {
-                    self.sync();
-                    self.out.draw_image(a[0] as i32, array(&a[1..]), array(&a[5..]), self.st.alpha);
+                    self.draw_image(a[0] as i32, array(&a[1..]), array(&a[5..]));
                 }
             }
         }
     }
+}
+
+/// `rect` (x y w h) through `m`; None when it comes out turned, skewed, flipped or not finite.
+fn device_rect(m: &Matrix, [x, y, w, h]: [f32; 4]) -> Option<[f32; 4]> {
+    let upright = m.b == 0.0 && m.c == 0.0 && m.a > 0.0 && m.d > 0.0 && w > 0.0 && h > 0.0;
+    let rect = [m.a * x + m.e, m.d * y + m.f, m.a * w, m.d * h];
+    (upright && rect.iter().all(|v| v.is_finite())).then_some(rect)
+}
+
+/// Both rects on whole px when the blit is a 1:1 copy; None for any other. It is one when the sizes
+/// agree but for rounding, and when an image of the surface's size goes over the whole surface: a canvas
+/// of 392.73 units at 2 has 785 px, so its own snapshot, drawn back at its size in units, asks for 785.45.
+fn copy_rects(src: [f32; 4], dst: [f32; 4], [w, h]: [f32; 2]) -> Option<([f32; 4], [f32; 4])> {
+    const EPS: f32 = 1.0 / 64.0;
+    let near = |a: f32, b: f32, eps: f32| (a - b).abs() <= eps;
+    let surface = [0.0, 0.0, w, h];
+    if src == surface && near(dst[0], 0.0, EPS) && near(dst[1], 0.0, EPS) && near(dst[2], w, 0.5 + EPS) && near(dst[3], h, 0.5 + EPS) {
+        return Some((surface, surface));
+    }
+    let (s, d) = (src.map(f32::round), dst.map(f32::round));
+    let whole = |v: [f32; 4], r: [f32; 4]| v.iter().zip(r).all(|(v, r)| near(*v, r, EPS));
+    (whole(src, s) && whole(dst, d) && s[2..] == d[2..]).then_some((s, d))
 }
 
 /// The first N operands.

@@ -41,7 +41,7 @@ pin the core's output. Text is never measured in the core, so goldens are determ
 ```rust
 // Rust: the core
 let mut list = DrawList::new();                       // reusable: each call replaces its content
-anycanvas::interpret(&cmd, &refs, device_px_ratio, &mut list);
+anycanvas::interpret(&cmd, &refs, [px_w, px_h], device_px_ratio, &mut list);
 let svg = Svg::parse(markup)?;                        // immutable, Send + Sync
 svg.draw(&mut list, 256.0, 256.0, Some(tint));        // fitted; then hand list.words() / strings() to a painter
 let file = anycanvas::encode::png(&rgba, w, h);       // feature `encode`

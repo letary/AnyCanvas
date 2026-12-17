@@ -40,7 +40,7 @@ fn stream(file: &Path) -> DrawList {
     let refs: Vec<&str> = v["refs"].as_array().expect("refs").iter().map(|s| s.as_str().unwrap_or("")).collect();
     let scale = v["scale"].as_f64().map_or(1.0, |s| s as f32);
     let mut list = DrawList::new();
-    interpret(&cmd, &refs, scale, &mut list);
+    interpret(&cmd, &refs, [0, 0], scale, &mut list);
     list
 }
 
