@@ -1,0 +1,5 @@
+# The golden corpus is compared byte for byte: LF on every checkout. With core.autocrlf=true (the
+# Windows default, CI's windows-latest) the expected JSON checked out CRLF and every golden failed.
+# text=auto: the hostile SVG inputs that are not text stay untouched.
+tests/golden/** text=auto eol=lf
+tests/golden/**/*.bin binary
