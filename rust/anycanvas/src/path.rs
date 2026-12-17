@@ -99,8 +99,8 @@ impl Path {
         self.words.reserve(piece.words.len());
         for (verb, p) in piece.segments() {
             self.words.push(verb as u8 as f32);
-            for xy in p.chunks_exact(2) {
-                let (x, y) = m.apply(xy[0], xy[1]);
+            for &[x, y] in p.as_chunks::<2>().0 {
+                let (x, y) = m.apply(x, y);
                 self.words.extend([x, y]);
             }
         }
@@ -117,8 +117,9 @@ impl Path {
         let mut i = 0;
         while i < self.words.len() {
             let Some(n) = PathVerb::from_word(self.words[i]).map(coords) else { break };
-            for xy in self.words[i + 1..i + 1 + n].chunks_exact_mut(2) {
-                (xy[0], xy[1]) = m.apply(xy[0], xy[1]);
+            for xy in self.words[i + 1..i + 1 + n].as_chunks_mut::<2>().0 {
+                let [x, y] = *xy;
+                (xy[0], xy[1]) = m.apply(x, y);
             }
             i += 1 + n;
         }

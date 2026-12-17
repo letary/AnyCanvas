@@ -240,7 +240,7 @@ impl<'a, S: AsRef<CStr>> Dump<'a, S> {
         let spread = Spread::from_word(self.f()).map(Spread::name);
         self.key_name("spread", spread);
         self.raw(",\"stops\":[");
-        for (k, stop) in self.groups(5).chunks_exact(5).enumerate() {
+        for (k, stop) in self.groups(5).as_chunks::<5>().0.iter().enumerate() {
             self.raw(if k > 0 { ",{\"offset\":" } else { "{\"offset\":" });
             self.num(stop[0]);
             self.raw(",\"color\":[");

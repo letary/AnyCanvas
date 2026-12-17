@@ -14,10 +14,10 @@ pub fn png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     }
 
     // An opaque image is written as RGB: a quarter less data to filter and deflate.
-    let opaque = rgba.chunks_exact(4).all(|p| p[3] == 255);
+    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
     let rgb: Vec<u8>;
     let (pixels, bpp, color_type) = if opaque {
-        rgb = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        rgb = rgba.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
         (rgb.as_slice(), 3, 2)
     } else {
         (rgba, 4, 6)

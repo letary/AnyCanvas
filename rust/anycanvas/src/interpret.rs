@@ -163,7 +163,7 @@ impl<S: AsRef<str>> Interpreter<'_, S> {
 
     /// kind x0 y0 x1 y1 r0 r1 n (offset color)*. A stop of no valid color is skipped (Canvas2D throws).
     fn gradient(&self, a: &[f32]) -> Paint {
-        let stops = a[8..].chunks_exact(2).filter_map(|s| Some(Stop { offset: s[0], color: Color::parse(self.string(s[1]))? })).collect();
+        let stops = a[8..].as_chunks::<2>().0.iter().filter_map(|s| Some(Stop { offset: s[0], color: Color::parse(self.string(s[1]))? })).collect();
         match GradientKind::from_word(a[0]) {
             Some(GradientKind::Radial) => Paint::radial(a[1], a[2], a[5], a[3], a[4], a[6], stops),
             _ => Paint::linear(a[1], a[2], a[3], a[4], stops),

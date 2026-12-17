@@ -18,7 +18,7 @@ fn noise(len: usize, seed: u32) -> Vec<u8> {
 }
 
 fn opaque(mut rgba: Vec<u8>) -> Vec<u8> {
-    rgba.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     rgba
 }
 
@@ -35,7 +35,7 @@ fn decode_png(bytes: &[u8]) -> (Vec<u8>, u32, u32, bool) {
     };
     buf.truncate(info.line_size * info.height as usize);
     let rgba = if rgb {
-        buf.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+        buf.as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [r, g, b, 255]).collect()
     } else {
         buf
     };
@@ -109,7 +109,7 @@ fn jpeg_round_trip_within_tolerance() {
     assert_eq!((u32::from(info.width), u32::from(info.height)), (w, h));
     assert_eq!(rgb.len(), (w * h * 3) as usize);
     let mut total = 0u64;
-    for (a, b) in rgba.chunks_exact(4).zip(rgb.chunks_exact(3)) {
+    for (a, b) in rgba.as_chunks::<4>().0.iter().zip(rgb.as_chunks::<3>().0) {
         for c in 0..3 {
             let d = a[c].abs_diff(b[c]);
             assert!(d <= 24, "channel off by {d}");

@@ -174,8 +174,8 @@ impl DrawList {
         let Some(m) = m else { return path.words().iter().for_each(|&v| self.put(v)) };
         for (verb, p) in path.segments() {
             self.put(verb as u8 as f32);
-            for xy in p.chunks_exact(2) {
-                let (x, y) = m.apply(xy[0], xy[1]);
+            for &[x, y] in p.as_chunks::<2>().0 {
+                let (x, y) = m.apply(x, y);
                 self.put(x);
                 self.put(y);
             }
