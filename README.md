@@ -105,8 +105,8 @@ The core's goldens are byte-equal on every platform.
   premultiplied one; stops with partial alpha still differ slightly between the two.
 - SVG: shapes, gradients (attributes inherited through `href`), dashes, transforms, opacity,
   `paint-order`, a tint override, the `<style>` rules of one class, `<text>` / `<tspan>` with anchor,
-  baseline and letter-spacing. A `<tspan>` without a position merges into its run (no metrics in the
-  core), a `textPath` is drawn straight. No `<use>`, clips, masks, patterns, markers, filters or images:
+  baseline and letter-spacing, `<use>`, `<symbol>` and nested `<svg>` (a viewport of its own, clipped). A `<tspan>` without a position merges into its run (no metrics in the
+  core), a `textPath` is drawn straight. No clip paths, masks, patterns, markers, filters or images:
   what they refer to is skipped, not drawn in place.
 - SVG colors use the canvas grammar (a color's own alpha times the `*-opacity`); an invalid value
   ignores the declaration, as in a browser.

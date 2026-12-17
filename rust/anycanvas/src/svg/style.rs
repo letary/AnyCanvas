@@ -1,6 +1,7 @@
 //! The properties of an element: the cascade (presentation attributes, then the rules of its classes,
 //! then its `style`) and what each property sets.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -41,6 +42,9 @@ impl Source {
 #[derive(Clone, Debug)]
 pub(super) struct Style {
     pub matrix: Matrix,
+    /// The viewport x y w h, inside a nested `<svg>` or a used `<symbol>`: what percentages are of.
+    /// None = the document's.
+    pub view: Option<[f32; 4]>,
     pub opacity: f32,
     pub color: Color,
     pub fill: Source,
@@ -63,15 +67,17 @@ pub(super) struct Style {
     pub anchor: TextAlign,
     pub baseline: TextBaseline,
     pub letter_spacing: f32,
-    /// Of a gradient's stop; not inherited.
+    /// Not inherited: of a gradient's stop, and of an element with a viewport.
     pub stop_color: Color,
     pub stop_opacity: f32,
+    pub overflow_visible: bool,
 }
 
 impl Default for Style {
     fn default() -> Style {
         Style {
             matrix: Matrix::IDENTITY,
+            view: None,
             opacity: 1.0,
             color: Color::BLACK,
             fill: Source::Color(Color::BLACK),
@@ -92,6 +98,7 @@ impl Default for Style {
             letter_spacing: 0.0,
             stop_color: Color::BLACK,
             stop_opacity: 1.0,
+            overflow_visible: false,
         }
     }
 }
@@ -100,7 +107,7 @@ impl Style {
     /// The style of a child with these attributes. `diagonal` is what a percentage with no direction
     /// is of: the viewport's diagonal / √2.
     pub fn child(&self, attrs: &[(&str, &str)], rules: &Rules, diagonal: f32) -> Style {
-        let mut st = Style { stop_color: Color::BLACK, stop_opacity: 1.0, ..self.clone() };
+        let mut st = Style { stop_color: Color::BLACK, stop_opacity: 1.0, overflow_visible: false, ..self.clone() };
         let attr = |name: &str| attrs.iter().rev().find(|(n, _)| *n == name).map_or("", |(_, v)| *v);
         let own = attrs.iter().map(|(n, v)| (*n, v.trim_ascii()));
         let all = own.chain(rules.of(attr("class"))).chain(declarations(attr("style"))).filter(|(_, v)| *v != "inherit");
@@ -219,6 +226,7 @@ impl Style {
                 set(&mut self.stop_color, color);
             }
             "stop-opacity" => set(&mut self.stop_opacity, unit(value)),
+            "overflow" => self.overflow_visible = matches!(value, "visible" | "auto"),
             _ => {}
         }
     }
@@ -246,20 +254,38 @@ pub(super) struct Rules {
     by_class: HashMap<String, Vec<usize>>,
 }
 
-impl Rules {
-    /// All the document's rules: they hold for the elements before the `<style>` too.
-    pub fn collect(markup: &str) -> Rules {
-        let mut rules = Rules::default();
-        if !markup.contains("style") {
-            return rules;
+/// What an element may need from anywhere in the document, read ahead of the elements.
+#[derive(Default)]
+pub(super) struct Index<'a> {
+    /// They hold for the elements before the `<style>` too.
+    pub rules: Rules,
+    /// Where each id's element starts, in a document with a `<use>`. Of two with one id, the first.
+    pub ids: HashMap<Cow<'a, str>, Events<'a>>,
+}
+
+impl<'a> Index<'a> {
+    pub fn new(markup: &'a str) -> Index<'a> {
+        let mut index = Index::default();
+        let uses = markup.contains("<use") || markup.contains(":use");
+        if !uses && !markup.contains("style") {
+            return index;
         }
         let mut inside = false;
         let mut css = String::new();
-        for event in Events::new(markup) {
+        let mut events = Events::new(markup);
+        loop {
+            let here = events.clone();
+            let Some(event) = events.next() else { break };
             match event {
-                Event::Open { name: "style", empty, attrs } => {
-                    let kind = attrs.iter().find(|(n, _)| *n == "type").map_or("", |(_, v)| v.trim_ascii());
-                    inside = !empty && (kind.is_empty() || kind.eq_ignore_ascii_case("text/css"));
+                Event::Open { name, empty, attrs } => {
+                    let attr = |name: &str| attrs.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
+                    if name == "style" {
+                        let kind = attr("type").map_or("", |v| v.trim_ascii());
+                        inside = !empty && (kind.is_empty() || kind.eq_ignore_ascii_case("text/css"));
+                    }
+                    if uses && let Some(id) = attr("id") {
+                        index.ids.entry(id.clone()).or_insert(here);
+                    }
                 }
                 Event::Close("style") => inside = false,
                 Event::Text(s) if inside => css.push_str(&decode(s)),
@@ -267,10 +293,12 @@ impl Rules {
                 _ => {}
             }
         }
-        rules.add(&css);
-        rules
+        index.rules.add(&css);
+        index
     }
+}
 
+impl Rules {
     fn add(&mut self, css: &str) {
         // Comments out first: they can be anywhere.
         let mut text = String::with_capacity(css.len());

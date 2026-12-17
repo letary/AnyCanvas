@@ -256,6 +256,92 @@ fn numbers_out_of_range_reach_no_painter() {
     }
 }
 
+/// The fill paths of a document's commands, each with the transform and the clips it is under.
+fn kinds(c: &[Value]) -> Vec<&str> {
+    c.iter().map(|c| c["cmd"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn a_use_draws_what_it_refers_to_in_its_own_place_and_style() {
+    let r = r#"<rect id="r" width="5" height="5"/>"#;
+    let start = |c: &Value| (c["path"][0][1].as_f64().unwrap(), c["path"][0][2].as_f64().unwrap());
+    // Before its target, with x / y after its transform; the target's parent gives it nothing.
+    let c = body(&format!(r##"<use href="#r" x="10" y="20" transform="scale(2)" fill="red"/><g fill="blue" transform="scale(9)">{r}</g>"##));
+    assert_eq!((c.len(), start(&c[0])), (2, (20.0, 40.0)));
+    near(&c[0]["paint"]["color"], &RED);
+    // What the target says itself goes before; xlink too; a group with its content.
+    let c = body(r##"<defs><g id="g"><rect fill="blue" width="5" height="5"/><circle r="2"/><title>t</title></g></defs><use xlink:href="#g" fill="red" opacity="0.5"><rect width="9" height="9"/></use>"##);
+    assert_eq!(c.len(), 2);
+    near(&c[0]["paint"]["color"], &BLUE);
+    near(&c[1]["paint"]["color"], &RED);
+    assert_eq!(c[1]["paint"]["alpha"], 0.5);
+    // Nothing: a use in what is not drawn, of nothing, of another document, hidden.
+    let c = body(&format!(r##"<defs>{r}<use href="#r"/></defs><use href="#no"/><use href="a.svg#r"/><use href="#r" display="none"/><use/>"##));
+    assert!(c.is_empty());
+    // An end tag too many inside the target closes nothing around the <use>.
+    let c = body(r##"<defs><g id="g"><circle r="2"/></g></defs><g fill="red"><use href="#g"/><circle r="3"/></g>"##);
+    near(&c[1]["paint"]["color"], &RED);
+}
+
+#[test]
+fn a_symbol_fits_into_the_use() {
+    let icon = r#"<symbol id="i" viewBox="0 0 10 10"><rect width="10" height="10"/></symbol>"#;
+    let corners = |c: &Value| (numbers(&Value::from(c["path"][0].as_array().unwrap()[1..].to_vec())), numbers(&Value::from(c["path"][2].as_array().unwrap()[1..].to_vec())));
+    let c = body(&format!(r##"{icon}<use href="#i" x="20" y="30" width="40" height="20"/>"##));
+    assert_eq!(c.len(), 1, "what does not stick out needs no clip");
+    assert_eq!(corners(&c[0]), (vec![30.0, 30.0], vec![50.0, 50.0]));
+    // With no size, the whole viewport.
+    let c = body(&format!(r##"{icon}<use href="#i"/>"##));
+    assert_eq!(corners(&c[0]), (vec![0.0, 0.0], vec![100.0, 100.0]));
+    assert!(body(&format!(r##"{icon}<use href="#i" width="0"/>"##)).is_empty());
+}
+
+#[test]
+fn a_nested_svg_has_a_viewport_and_clips_to_it() {
+    let nested = |attrs: &str, content: &str| body(&format!(r#"<svg x="10" y="10" width="20" height="20" {attrs}>{content}</svg><circle r="5"/>"#));
+    let c = nested(r#"viewBox="0 0 10 10""#, r#"<rect width="50%" height="100%"/>"#);
+    assert_eq!(kinds(&c), ["fillPath", "fillPath"]);
+    assert_eq!(numbers(&Value::from(c[0]["path"][2].as_array().unwrap()[1..].to_vec())), [20.0, 30.0], "percentages are of its own viewBox");
+    let big = r#"<rect width="99" height="9"/>"#;
+    let c = nested("", big);
+    assert_eq!(kinds(&c), ["save", "clip", "fillPath", "restore", "fillPath"]);
+    assert_eq!(c[1]["path"].to_string(), r#"[["M",10,10],["L",30,10],["L",30,30],["L",10,30],["Z"]]"#);
+    assert_eq!(kinds(&nested(r#"overflow="visible""#, big)), ["fillPath", "fillPath"]);
+    assert_eq!(kinds(&nested(r#"style="overflow:visible""#, big)), ["fillPath", "fillPath"]);
+    // A text may reach anywhere; a clip with nothing in it is none.
+    assert_eq!(kinds(&nested("", "<text>a</text>"))[..2], ["save", "clip"]);
+    assert_eq!(kinds(&nested("", "")), ["fillPath"]);
+    // The inner one sticks out of both.
+    let c = nested("", &format!(r#"<svg width="15" height="15">{big}</svg>"#));
+    assert_eq!(kinds(&c), ["save", "clip", "save", "clip", "fillPath", "restore", "restore", "fillPath"]);
+    // The transform after a clip is the one before it.
+    let svg = Svg::parse(format!(r#"<svg viewBox="0 0 9 9"><svg width="5" height="5">{big}</svg><path transform="skewX(9)" stroke="red" d="M0 0h1"/></svg>"#).as_bytes()).unwrap();
+    let mut list = DrawList::new();
+    svg.draw(&mut list, 18.0, 18.0, None);
+    assert_eq!(kinds(&commands(&list)), ["save", "setTransform", "clip", "fillPath", "restore", "setTransform", "fillPath", "strokePath"]);
+}
+
+#[test]
+fn a_use_never_runs_away() {
+    // Of itself, of what it is in, around a loop.
+    for s in [
+        r##"<use id="a" href="#a"/>"##,
+        r##"<g id="a"><circle r="1"/><use href="#a"/></g>"##,
+        r##"<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/><circle r="1"/></g>"##,
+        r##"<svg id="s" width="5" height="5"><use href="#s"/></svg>"##,
+    ] {
+        assert!(body(s).len() < 10, "{s}");
+    }
+    let start = std::time::Instant::now();
+    // Ten times ten times … a billion shapes; a long chain of one in another; many of a large one.
+    let levels: String = (1..10).map(|i| format!(r##"<g id="l{i}">{}</g>"##, format!(r##"<use href="#l{}"/>"##, i - 1).repeat(10))).collect();
+    body(&format!(r#"<defs><g id="l0"><circle r="1"/></g>{levels}</defs>{}"#, r##"<use href="#l9"/>"##));
+    let chain: String = (1..30_000).map(|i| format!(r##"<g id="c{i}"><use href="#c{}"/></g>"##, i + 1)).collect();
+    body(&format!("{chain}{}", "<g>".repeat(30_000) + &r##"<use href="#c1"/>"##.repeat(30_000)));
+    body(&format!(r##"<path id="p" d="M0 0{}"/>{}"##, "h1".repeat(50_000), r##"<use href="#p"/>"##.repeat(5_000)));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
 /// Cost stays in proportion to the document: none of these may take long, whatever the pile.
 #[test]
 fn a_pile_of_anything_is_linear() {

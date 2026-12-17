@@ -6,72 +6,93 @@ use std::f32::consts::SQRT_2;
 use std::mem;
 
 use super::gradient::{Def, Gradients, Target};
-use super::style::{Rules, Source, Style};
+use super::style::{Index, Source, Style};
 use super::value::{Length, Scanner, path_data, unit};
 use super::xml::{Event, Events, decode};
-use super::{Item, Shape, Svg, Text};
+use super::{Item, Shape, Step, Svg, Text};
 use crate::geometry::{self, KAPPA};
 use crate::path::Path;
-use crate::spec::PathVerb;
+use crate::spec::{LineJoin, PathVerb};
 use crate::types::{Color, Font, Matrix, Paint, Stop};
 
 type Attrs<'s> = [(&'s str, &'s str)];
 
+/// What all the `<use>`s of a document may read again together, bytes of markup: a few lines of them
+/// can ask for billions of shapes.
+const REPLAY_BUDGET: usize = 8 << 20;
+/// How deep a `<use>` in what a `<use>` refers to may go.
+const MAX_REPLAYS: u32 = 32;
+
 pub(super) fn parse(markup: &str) -> Option<Svg> {
-    let rules = Rules::collect(markup);
+    let index = Index::new(markup);
     let mut p = Parser {
-        rules: &rules,
+        index: &index,
         style: Style::default(),
         open: Vec::new(),
+        floor: 0,
         undrawn: 0,
         root: None,
         gradients: Gradients::default(),
-        shapes: Vec::new(),
+        drawn: Vec::new(),
         run: None,
+        replays: 0,
+        budget: REPLAY_BUDGET,
     };
-    for event in Events::new(markup) {
-        match event {
-            Event::Open { name, attrs, empty } => {
-                let attrs: Vec<(&str, &str)> = attrs.iter().map(|(n, v)| (*n, v.as_ref())).collect();
-                p.start(name, &attrs);
-                if empty {
-                    p.end();
-                }
-            }
-            Event::Close(name) => p.close(name),
-            Event::Text(s) => p.text(&decode(s)),
-            Event::Raw(s) => p.text(s),
-        }
-    }
+    let mut events = Events::new(markup);
+    while p.step(&mut events) {}
     while !p.open.is_empty() {
         p.end();
     }
     p.finish()
 }
 
-struct Parser<'a> {
-    rules: &'a Rules,
+/// What the document draws, in its order.
+#[allow(clippy::large_enum_variant)]   // nearly all of them are the large one
+enum Drawn {
+    /// In the user space of its style.
+    Shape(Shape, Style),
+    /// A viewport that what follows, up to its [`Drawn::Unclip`], does not show outside of: a
+    /// rectangle and the matrix that places it.
+    Clip([f32; 4], Matrix),
+    Unclip,
+}
+
+struct Parser<'i, 'a> {
+    index: &'i Index<'a>,
     /// Of the innermost open element.
     style: Style,
     open: Vec<Open<'a>>,
+    /// The open elements that the end tags being read cannot end: those around a `<use>`.
+    floor: usize,
     /// How many open elements have content that is only referred to.
     undrawn: usize,
     /// The outermost `<svg>`.
     root: Option<Root>,
     gradients: Gradients,
-    shapes: Vec<(Shape, Style)>,
+    drawn: Vec<Drawn>,
     /// The text run being collected, inside a `<text>`.
     run: Option<Run>,
+    /// How many `<use>`s are being followed, one inside another, and the bytes they may still read.
+    replays: u32,
+    budget: usize,
 }
 
+#[derive(Default)]
 struct Open<'a> {
     name: &'a str,
+    /// Its place in the document ([`Events::left`]).
+    at: usize,
     /// The style around the element; None when it has none of its own.
     outer: Option<Style>,
     undrawn: bool,
     /// A `<text>`, or a `<tspan>` with a position.
     starts_run: bool,
+    /// Its viewport clips: an [`Drawn::Unclip`] is due.
+    clips: bool,
 }
+
+/// The width and height of a `<use>`, which go before those of the `<svg>` or `<symbol>` it shows.
+type UseSize = [Option<Length>; 2];
 
 #[derive(Default)]
 struct Run {
@@ -80,19 +101,45 @@ struct Run {
     y: f32,
 }
 
-impl<'a> Parser<'a> {
+impl<'a> Parser<'_, 'a> {
+    /// Reads the next event; false at the end of the document.
+    fn step(&mut self, events: &mut Events<'a>) -> bool {
+        let at = events.left();
+        let Some(event) = events.next() else { return false };
+        match event {
+            Event::Open { name, attrs, empty } => {
+                let attrs: Vec<(&str, &str)> = attrs.iter().map(|(n, v)| (*n, v.as_ref())).collect();
+                self.start(name, at, &attrs, None);
+                if empty {
+                    self.end();
+                }
+            }
+            Event::Close(name) => self.close(name),
+            Event::Text(s) => self.text(&decode(s)),
+            Event::Raw(s) => self.text(s),
+        }
+        true
+    }
+
     /// The viewport x y w h: what percentages are of.
     fn viewport(&self) -> [f32; 4] {
+        if let Some(view) = self.style.view {
+            return view;
+        }
         let Some(root) = &self.root else { return [0.0; 4] };
         root.view_box.unwrap_or([0.0, 0.0, root.width.unwrap_or(0.0), root.height.unwrap_or(0.0)])
     }
 
-    fn start(&mut self, name: &'a str, attrs: &Attrs) {
-        if name == "svg" && self.root.is_none() {
-            self.root = Some(Root::new(attrs));
-        }
-        let mut open = Open { name, outer: None, undrawn: false, starts_run: false };
+    /// `used`: the element is what a `<use>` shows.
+    fn start(&mut self, name: &'a str, at: usize, attrs: &Attrs, used: Option<UseSize>) {
+        let mut open = Open { name, at, ..Open::default() };
         match name {
+            "svg" if self.root.is_none() => {
+                self.root = Some(Root::new(attrs));
+                open.outer = Some(self.enter(attrs));
+            }
+            "svg" => (open.outer, open.clips) = self.enter_viewport(attrs, used.unwrap_or_default()),
+            "symbol" if used.is_some() => (open.outer, open.clips) = self.enter_viewport(attrs, used.unwrap_or_default()),
             "defs" | "clipPath" | "mask" | "symbol" | "pattern" | "marker" => open.undrawn = true,
             "linearGradient" | "radialGradient" => {
                 if let Some(id) = get(attrs, "id") {
@@ -109,14 +156,23 @@ impl<'a> Parser<'a> {
                 self.style = style;
                 open.outer = Some(outer);
             }
-            "svg" | "g" | "a" | "switch" => open.outer = Some(self.enter(attrs)),
+            "g" | "a" | "switch" => open.outer = Some(self.enter(attrs)),
+            "use" => {
+                open.outer = Some(self.enter(attrs));
+                // Its own content is not drawn, what it refers to is.
+                open.undrawn = true;
+                self.open.push(open);
+                self.follow(attrs);
+                self.undrawn += 1;
+                return;
+            }
             "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon" if self.undrawn == 0 => {
                 let style = self.child(attrs);
                 if !style.removed
                     && style.visible
                     && let Some(shape) = self.shape(name, &style, attrs)
                 {
-                    self.shapes.push((shape, style));
+                    self.drawn.push(Drawn::Shape(shape, style));
                 }
             }
             _ => {}
@@ -127,13 +183,88 @@ impl<'a> Parser<'a> {
 
     fn child(&self, attrs: &Attrs) -> Style {
         let [_, _, w, h] = self.viewport();
-        self.style.child(attrs, self.rules, diagonal(w, h))
+        self.style.child(attrs, &self.index.rules, diagonal(w, h))
     }
 
     /// The style becomes the element's; the one around it is returned.
     fn enter(&mut self, attrs: &Attrs) -> Style {
         let style = self.child(attrs);
         mem::replace(&mut self.style, style)
+    }
+
+    /// A nested `<svg>` or a used `<symbol>`: content with a viewport of its own, placed and scaled
+    /// into the one around it. The style around it, and whether it clips.
+    fn enter_viewport(&mut self, attrs: &Attrs, [width, height]: UseSize) -> (Option<Style>, bool) {
+        let [vx, vy, vw, vh] = self.viewport();
+        let outer = self.enter(attrs);
+        let font_size = self.style.font_size;
+        let length = |name: &str| Length::parse(get(attrs, name)?);
+        let x = length("x").map_or(0.0, |l| l.at(vx, vw, font_size));
+        let y = length("y").map_or(0.0, |l| l.at(vy, vh, font_size));
+        // The whole of the viewport around it by default, which is not known (0) in a document that
+        // has no size.
+        let size = |of_use: Option<Length>, name: &str, whole: f32| of_use.or(length(name)).map(|l| l.px(whole, font_size)).filter(|v| *v >= 0.0);
+        let (width, height) = (size(width, "width", vw), size(height, "height", vh));
+        // A size of nothing shows nothing.
+        self.style.removed |= width == Some(0.0) || height == Some(0.0);
+        let (w, h) = (width.unwrap_or(vw), height.unwrap_or(vh));
+        let known = w > 0.0 && h > 0.0;
+        let Root { view_box, align, .. } = Root::new(attrs);
+
+        let place = self.style.matrix.mul(&Matrix::translation(x, y));
+        self.style.matrix = match view_box {
+            Some(view) if known => place.mul(&align.matrix(view, w, h)),
+            _ => place,
+        };
+        self.style.view = view_box.or(known.then_some([0.0, 0.0, w, h])).or(self.style.view);
+        let clips = known && !self.style.overflow_visible && !self.style.removed && self.undrawn == 0;
+        if clips {
+            self.drawn.push(Drawn::Clip([0.0, 0.0, w, h], place));
+        }
+        (Some(outer), clips)
+    }
+
+    /// Draws the element a `<use>` refers to, as if it stood in the `<use>`: its markup is read again.
+    fn follow(&mut self, attrs: &Attrs) {
+        if self.undrawn > 0 || self.style.removed || self.run.is_some() || self.replays == MAX_REPLAYS || self.budget == 0 {
+            return;
+        }
+        let href = get(attrs, "href").or_else(|| get(attrs, "xlink:href"));
+        let Some(target) = href.and_then(|h| self.index.ids.get(h.trim_ascii().strip_prefix('#')?)) else { return };
+        let mut events = target.clone();
+        let at = events.left();
+        // Not something the <use> is in, which would never end.
+        self.budget = self.budget.saturating_sub(self.open.len());
+        if self.open.iter().any(|o| o.at == at) {
+            return;
+        }
+        let Some(Event::Open { name, attrs: target, empty }) = events.next() else { return };
+        let mut left = events.left();
+        self.budget = self.budget.saturating_sub(at - left);
+        let [vx, vy, vw, vh] = self.viewport();
+        let font_size = self.style.font_size;
+        let length = |name: &str| Length::parse(get(attrs, name)?);
+        let x = length("x").map_or(0.0, |l| l.at(vx, vw, font_size));
+        let y = length("y").map_or(0.0, |l| l.at(vy, vh, font_size));
+        // Their percentages are of the viewport around the <use>, as the target's own are.
+        let size = ["width", "height"].map(length);
+        self.style.matrix = self.style.matrix.mul(&Matrix::translation(x, y));
+
+        let floor = mem::replace(&mut self.floor, self.open.len());
+        self.replays += 1;
+        let target: Vec<(&str, &str)> = target.iter().map(|(n, v)| (*n, v.as_ref())).collect();
+        self.start(name, at, &target, Some(size));
+        if !empty {
+            while self.open.len() > self.floor && self.budget > 0 && self.step(&mut events) {
+                self.budget = self.budget.saturating_sub(left - events.left());
+                left = events.left();
+            }
+        }
+        while self.open.len() > self.floor {
+            self.end();
+        }
+        self.replays -= 1;
+        self.floor = floor;
     }
 
     /// The innermost open element ends.
@@ -145,6 +276,9 @@ impl<'a> Parser<'a> {
                 self.run = None;
             }
         }
+        if open.clips {
+            self.drawn.push(Drawn::Unclip);
+        }
         self.undrawn -= open.undrawn as usize;
         if let Some(outer) = open.outer {
             self.style = outer;
@@ -154,7 +288,7 @@ impl<'a> Parser<'a> {
     /// An end tag: what was left open inside the element ends with it; one with no start is nothing.
     fn close(&mut self, name: &str) {
         // Not searched to the bottom, so that a pile of stray end tags stays linear.
-        let depth = self.open.iter().rev().take(64).position(|o| o.name == name);
+        let depth = self.open[self.floor..].iter().rev().take(64).position(|o| o.name == name);
         for _ in 0..depth.map_or(0, |d| d + 1) {
             self.end();
         }
@@ -267,7 +401,7 @@ impl<'a> Parser<'a> {
             baseline: st.baseline,
             letter_spacing: st.letter_spacing,
         };
-        self.shapes.push((Shape::Text(line), st.clone()));
+        self.drawn.push(Drawn::Shape(Shape::Text(line), st.clone()));
     }
 
     fn stop(&mut self, attrs: &Attrs) {
@@ -282,11 +416,90 @@ impl<'a> Parser<'a> {
 
     fn finish(mut self) -> Option<Svg> {
         let root = self.root.take().unwrap_or_default();
-        let (width, height, view) = root.frame(&self.shapes)?;
+        let (width, height, view) = root.frame(&self.drawn)?;
         let to_px = root.align.matrix(view, width, height);
         let mut gradients = self.gradients;
-        let items = self.shapes.into_iter().filter_map(|(shape, style)| item(shape, &style, &to_px, view, &mut gradients)).collect();
-        Some(Svg { width, height, items })
+        let mut steps: Vec<Option<Step>> = Vec::with_capacity(self.drawn.len());
+        // The open clips: the step of each, and the extent of what is drawn in it.
+        let mut clips: Vec<(usize, Extent)> = Vec::new();
+        for drawn in self.drawn {
+            match drawn {
+                Drawn::Shape(shape, style) => {
+                    let Some(item) = item(shape, &style, &to_px, style.view.unwrap_or(view), &mut gradients) else { continue };
+                    if let Some((_, extent)) = clips.last_mut() {
+                        extent.add_item(&item);
+                    }
+                    steps.push(Some(Step::Draw(item)));
+                }
+                Drawn::Clip(rect, place) => {
+                    let mut path = Path::default();
+                    geometry::rect(&mut path, rect);
+                    path.transform(&to_px.mul(&place));
+                    clips.push((steps.len(), Extent::default()));
+                    steps.push(Some(Step::Clip(path)));
+                }
+                Drawn::Unclip => {
+                    let Some((at, extent)) = clips.pop() else { continue };
+                    let needed = match &steps[at] {
+                        Some(Step::Clip(path)) => extent.leaves(path),
+                        _ => false,
+                    };
+                    if needed {
+                        steps.push(Some(Step::Unclip));
+                    } else {
+                        steps[at] = None;
+                    }
+                    // What sticks out of this one may stick out of the one around it.
+                    if let Some((_, around)) = clips.last_mut() {
+                        around.join(extent);
+                    }
+                }
+            }
+        }
+        Some(Svg { width, height, steps: steps.into_iter().flatten().collect() })
+    }
+}
+
+/// How far what is drawn reaches, in the document's px.
+#[derive(Default)]
+struct Extent {
+    bounds: Bounds,
+    /// Further than is known: a text, a stroke in a space of its own.
+    unknown: bool,
+}
+
+impl Extent {
+    fn add_item(&mut self, item: &Item) {
+        let Shape::Path(path, _) = &item.shape else { return self.unknown = true };
+        self.unknown |= item.space != Matrix::IDENTITY;
+        let Some([x, y, w, h]) = bounds(path, &Matrix::IDENTITY) else { return self.unknown = true };
+        let reach = match &item.stroke {
+            // A miter, or the corner of a square cap.
+            Some(_) => item.line.width / 2.0 * if item.line.join == LineJoin::Miter { item.line.miter_limit.max(SQRT_2) } else { SQRT_2 },
+            None => 0.0,
+        };
+        self.bounds.add((x - reach, y - reach));
+        self.bounds.add((x + w + reach, y + h + reach));
+    }
+
+    fn join(&mut self, other: Extent) {
+        self.unknown |= other.unknown;
+        if let Some([x0, y0, x1, y1]) = other.bounds.0 {
+            self.bounds.add((x0, y0));
+            self.bounds.add((x1, y1));
+        }
+    }
+
+    /// Whether some of it is outside the rectangle `clip`, or may be.
+    fn leaves(&self, clip: &Path) -> bool {
+        let Some([x0, y0, x1, y1]) = self.bounds.0 else { return self.unknown };
+        let Some([cx, cy, cw, ch]) = bounds(clip, &Matrix::IDENTITY) else { return true };
+        // Of a rotated clip the bounds say nothing.
+        let upright = clip.segments().take(2).map(|(_, p)| p[1]).collect::<Vec<_>>();
+        let upright = upright.len() == 2 && upright[0] == upright[1];
+        // A hair of rounding shows nowhere.
+        let hair = 1e-3 * cw.max(ch);
+        self.unknown || !upright || x0 < cx - hair || y0 < cy - hair || x1 > cx + cw + hair || y1 > cy + ch + hair
     }
 }
 
@@ -385,7 +598,7 @@ impl Root {
     }
 
     /// The document's size, px, and the rectangle of the user space that fills it.
-    fn frame(&self, shapes: &[(Shape, Style)]) -> Option<(f32, f32, [f32; 4])> {
+    fn frame(&self, drawn: &[Drawn]) -> Option<(f32, f32, [f32; 4])> {
         let (width, height, view) = match (self.view_box, self.width, self.height) {
             // One side alone gives the other by the viewBox's aspect.
             (Some(v), Some(w), None) => (w, w * v[3] / v[2], v),
@@ -394,7 +607,7 @@ impl Root {
             (None, Some(w), Some(h)) => (w, h, [0.0, 0.0, w, h]),
             (None, w, h) => {
                 // What is drawn says the rest.
-                let [x, y, ew, eh] = extent(shapes)?;
+                let [x, y, ew, eh] = extent(drawn)?;
                 let (x, w) = w.map_or((x, ew), |w| (0.0, w));
                 let (y, h) = h.map_or((y, eh), |h| (0.0, h));
                 (w, h, [x, y, w, h])
@@ -462,12 +675,13 @@ fn oval(path: &mut Path, cx: f32, cy: f32, rx: f32, ry: f32) {
 }
 
 /// The bounds x y w h of all the shapes; a text counts as its origin.
-fn extent(shapes: &[(Shape, Style)]) -> Option<[f32; 4]> {
+fn extent(drawn: &[Drawn]) -> Option<[f32; 4]> {
     let mut all = Bounds::default();
-    for (shape, style) in shapes {
-        match shape {
-            Shape::Path(path, _) => all.path(path, &style.matrix),
-            Shape::Text(t) => all.add(style.matrix.apply(t.x, t.y)),
+    for d in drawn {
+        match d {
+            Drawn::Shape(Shape::Path(path, _), style) => all.path(path, &style.matrix),
+            Drawn::Shape(Shape::Text(t), style) => all.add(style.matrix.apply(t.x, t.y)),
+            Drawn::Clip(..) | Drawn::Unclip => {}
         }
     }
     all.rect()

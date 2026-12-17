@@ -12,6 +12,8 @@ pub(super) enum Event<'a> {
     Raw(&'a str),
 }
 
+/// A clone goes on from the same place.
+#[derive(Clone)]
 pub(super) struct Events<'a> {
     rest: &'a str,
     /// A quote that nothing closes was met: from there on a tag ends at the first `>`.
@@ -21,6 +23,11 @@ pub(super) struct Events<'a> {
 impl<'a> Events<'a> {
     pub fn new(markup: &'a str) -> Events<'a> {
         Events { rest: markup, ignore_quotes: false }
+    }
+
+    /// How much of the document is left: names a place in it.
+    pub fn left(&self) -> usize {
+        self.rest.len()
     }
 
     /// Consumes up to `end` and past it; what was before it. None, and the document is over, when it
