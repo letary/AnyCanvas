@@ -24,16 +24,12 @@ const render = (commands: ReturnType<typeof parseDrawListJson>, w: number, h: nu
 render(expected("stream-shapes"), 700, 560, "shapes-skia.png")      // recorded at 2x: 350 × 280 logical
 render(expected("svg-23"), 494, 800, "tiger-skia.png")
 
-// The text SVG at 2x: the core fits it into 600 × 400 (a painter starts from the identity transform,
-// so scaling lives in the draw list — acdump's --fit).
-const acdump = ["build/acdump.exe", "build/acdump", "build-posix/acdump"].map(p => join(root, p)).find(existsSync)
-if (acdump) {
-  const { spawnSync } = await import("node:child_process")
-  const res = spawnSync(acdump, ["svg", join(root, "tests", "golden", "svg", "text.svg"), "--fit", "600", "400"], { encoding: "utf8" })
-  render(parseDrawListJson(res.stdout), 600, 400, "text-skia.png")
-} else {
-  console.log("no acdump build; text-skia.png kept as is")
-}
+// The text SVG at 2x: the core fits it into 600 × 400 (a painter starts from the identity transform, so
+// scaling lives in the draw list).
+const { spawnSync } = await import("node:child_process")
+const dump = spawnSync("cargo", ["run", "-q", "-p", "anycanvas", "--example", "dump", "--", "tests/golden/svg/text.svg", "600", "400"], { cwd: root, encoding: "utf8" })
+if (dump.status !== 0) throw new Error(dump.stderr)
+render(parseDrawListJson(dump.stdout), 600, 400, "text-skia.png")
 
 // The phone: crop the shapes card out of a screenshot of the demo app. The card is 1080 px wide for
 // 720 golden units (1.5 px per unit); the golden is 700 × 560 units → 1050 × 840 px.

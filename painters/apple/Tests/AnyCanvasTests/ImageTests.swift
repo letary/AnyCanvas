@@ -1,9 +1,9 @@
-// DRAW_IMAGE (crop in device px, draw in user space, top-down, alpha), and the encode round trip
-// through the platform's decoder (the surface host's toFile path).
+// DRAW_IMAGE (crop in device px, draw in user space, top-down, alpha), and the straight pixels a
+// surface hands back.
 import CoreGraphics
-import ImageIO
 import XCTest
-import AnyCanvas
+import AnyCanvasPainter
+import AnyCanvasSpec
 
 final class ImageTests: XCTestCase {
     /// A w×h image from a row-major list of colors.
@@ -49,23 +49,6 @@ final class ImageTests: XCTestCase {
         let p = Surface.pixel(ctx, 2, 5)
         XCTAssertEqual(p[0], 255); XCTAssertEqual(Int(p[3]), 128, accuracy: 3)
         XCTAssertEqual(Surface.pixel(ctx, 7, 5), [0, 0, 0, 0])
-    }
-
-    func testEncodeRoundTripsThroughImageIO() throws {
-        let w = 4, h = 3
-        var rgba: [UInt8] = []
-        for i in 0..<(w * h) { rgba += i % 3 == 0 ? [0, 0, 0, 0] : [UInt8(i * 20), UInt8(255 - i * 20), 77, 255] }
-        let png = try XCTUnwrap(AnyCanvas.encode(rgba: rgba, width: w, height: h))
-        let src = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil))
-        let img = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
-        XCTAssertEqual(img.width, w); XCTAssertEqual(img.height, h)
-        let ctx = try XCTUnwrap(Surface.makeContext(width: w, height: h))
-        Painter(hooks: Hooks(images: [1: img])).paint(ctx, [.drawImage(surface: 1, src: Rect4(x: 0, y: 0, w: Float(w), h: Float(h)), dst: Rect4(x: 0, y: 0, w: Float(w), h: Float(h)), alpha: 1)])
-        XCTAssertEqual(Surface.straightRGBA(ctx), rgba)
-        let jpeg = try XCTUnwrap(AnyCanvas.encode(rgba: rgba, width: w, height: h, jpeg: true, quality: 90))
-        let jsrc = try XCTUnwrap(CGImageSourceCreateWithData(jpeg as CFData, nil))
-        let jimg = try XCTUnwrap(CGImageSourceCreateImageAtIndex(jsrc, 0, nil))
-        XCTAssertEqual(jimg.width, w); XCTAssertEqual(jimg.height, h)
     }
 
     func testStraightRGBAUnpremultiplies() throws {

@@ -17,7 +17,7 @@ public struct DrawList {
     /// Decode into commands. A command this build does not know is skipped by its length.
     public func commands() throws -> [DrawCommand] { var r = DrawReader(self); return try r.readAll() }
 
-    /// The binary file acdump / the golden test write: u32 wordCount, f32 words, u32 stringCount,
+    /// The binary file the golden test writes: u32 wordCount, f32 words, u32 stringCount,
     /// (u32 byteLen, utf8)*. Little-endian.
     public init(binary data: Data) throws {
         var pos = 0

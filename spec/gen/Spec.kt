@@ -107,16 +107,6 @@ enum class PathVerb(val id: Int) {
     }
 }
 
-enum class ImageFormat(val id: Int) {
-    PNG(0),
-    JPEG(1);
-
-    companion object {
-        private val byId = entries.associateBy { it.id }
-        fun of(id: Int): ImageFormat = byId[id] ?: throw IllegalArgumentException("ImageFormat: unknown id $id")
-    }
-}
-
 /** The opcode stream: op id → the word after it. */
 object Op {
     const val SAVE = 0

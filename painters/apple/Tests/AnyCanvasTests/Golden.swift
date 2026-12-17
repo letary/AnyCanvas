@@ -1,13 +1,12 @@
-// The golden corpus (tests/golden) as the Swift tests see it, and the comparison rules the C++ golden
-// test and the Android demo use: byte-equal where the goldens were written, numerically equal
-// (|a-b| <= 1e-3 + 1e-4·max(|a|,|b|)) elsewhere — Apple's libm moves the last digits of float trig.
+// The golden draw lists (tests/golden/expected: the core's .bin and its .json dump) as the Swift tests
+// see them. The core itself is tested in Rust; here the lists are the painter's input.
 //
 // The corpus is read from the repo through #filePath: that works for `swift test` on the Mac and for
-// the iPhone simulator (which sees the Mac's filesystem). The on-device run is the demo app, which
-// bundles the folder.
+// the iPhone simulator (which sees the Mac's filesystem).
 import Foundation
 import XCTest
-import AnyCanvas
+import AnyCanvasPainter
+import AnyCanvasSpec
 
 enum Golden {
     static let repoRoot: URL = {
@@ -20,7 +19,7 @@ enum Golden {
 
     static func names() throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("expected").path)
-            .filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted()
+            .filter { $0.hasSuffix(".bin") }.map { String($0.dropLast(4)) }.sorted()
     }
 
     static func expectedJson(_ name: String) throws -> String {
@@ -33,71 +32,6 @@ enum Golden {
 
     /// The commands of a golden, from its binary.
     static func commands(_ name: String) throws -> [DrawCommand] { try expectedList(name).commands() }
-
-    struct Stream { let cmd: [Float]; let refs: [String]; let scale: Float }
-
-    static func stream(_ file: String) throws -> Stream {
-        let data = try Data(contentsOf: dir.appendingPathComponent("streams/\(file)"))
-        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let cmd = try XCTUnwrap(obj["cmd"] as? [NSNumber]).map { $0.floatValue }
-        let refs = try XCTUnwrap(obj["refs"] as? [String])
-        let scale = (obj["scale"] as? NSNumber)?.floatValue ?? 1
-        return Stream(cmd: cmd, refs: refs, scale: scale)
-    }
-
-    struct SvgCase { let markup: String; let fitW: Float; let fitH: Float; let tint: Color? }
-
-    static func svg(_ file: String) throws -> SvgCase {
-        let markup = String(decoding: try Data(contentsOf: dir.appendingPathComponent("svg/\(file)")), as: UTF8.self)
-        var fitW: Float = 0, fitH: Float = 0
-        var tint: Color? = nil
-        let sidecar = dir.appendingPathComponent("svg/\(file).json")
-        if let data = try? Data(contentsOf: sidecar), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let fit = obj["fit"] as? [NSNumber], fit.count == 2 { fitW = fit[0].floatValue; fitH = fit[1].floatValue }
-            if let t = obj["tint"] as? String { tint = cssHex(t) }
-        }
-        return SvgCase(markup: markup, fitW: fitW, fitH: fitH, tint: tint)
-    }
-
-    /// #rrggbb / #rrggbbaa (the sidecar's CSS hex) → a Color.
-    static func cssHex(_ s: String) -> Color? {
-        var hex = Substring(s)
-        if hex.hasPrefix("#") { hex = hex.dropFirst() }
-        guard hex.count == 6 || hex.count == 8, let v = UInt32(hex, radix: 16) else { return nil }
-        let n = hex.count == 8 ? v : (v << 8) | 0xff
-        return Color(r: Float((n >> 24) & 0xff) / 255, g: Float((n >> 16) & 0xff) / 255, b: Float((n >> 8) & 0xff) / 255, a: Float(n & 0xff) / 255)
-    }
-
-    // ---- comparison ----------------------------------------------------------------------------
-
-    static func numericallyEqual(_ a: Any, _ b: Any) -> Bool {
-        switch (a, b) {
-        case let (x as [Any], y as [Any]):
-            return x.count == y.count && zip(x, y).allSatisfy { numericallyEqual($0, $1) }
-        case let (x as [String: Any], y as [String: Any]):
-            return x.count == y.count && x.allSatisfy { k, v in y[k].map { numericallyEqual(v, $0) } ?? false }
-        case let (x as NSNumber, y as NSNumber):
-            if x === kCFBooleanTrue || x === kCFBooleanFalse || y === kCFBooleanTrue || y === kCFBooleanFalse { return x == y }
-            let p = x.doubleValue, q = y.doubleValue
-            return abs(p - q) <= 1e-3 + 1e-4 * max(abs(p), abs(q))
-        case let (x as String, y as String): return x == y
-        case (is NSNull, is NSNull): return true
-        default: return false
-        }
-    }
-
-    /// Byte-equal, or numerically equal as JSON; otherwise a message with the first difference.
-    static func compareJson(expected: String, actual: String) -> String? {
-        if expected == actual { return nil }
-        if let e = try? JSONSerialization.jsonObject(with: Data(expected.utf8)), let a = try? JSONSerialization.jsonObject(with: Data(actual.utf8)), numericallyEqual(e, a) { return nil }
-        let ec = Array(expected.utf8), ac = Array(actual.utf8)
-        var i = 0
-        while i < ec.count && i < ac.count && ec[i] == ac[i] { i += 1 }
-        let from = max(0, i - 40)
-        let eSnip = String(decoding: ec[from..<min(ec.count, i + 40)], as: UTF8.self)
-        let aSnip = String(decoding: ac[from..<min(ac.count, i + 40)], as: UTF8.self)
-        return "differs at \(i): expected …\(eSnip)… actual …\(aSnip)…"
-    }
 
     /// The JSON tree (as JSONSerialization builds it) of decoded commands, in the core's own shape,
     /// with every number as a Float — what the reader test compares with the core's JSON dump.

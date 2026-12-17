@@ -1,0 +1,5 @@
+# The Rust half of AnyCanvas: the core and the CSS color parser. LeCodes takes them as path
+# dependencies of its own crates; this workspace is for `cargo test` here.
+[workspace]
+resolver = "3"
+members = ["rust/anycanvas", "rust/css-color"]

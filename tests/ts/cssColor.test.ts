@@ -1,5 +1,5 @@
-// The TS color twin against the C++ header: tests/golden/colors/expected.json is what
-// anycanvas/css_color.h makes of the corpus and of every name (written by `anycanvas-golden --update`);
+// The TS color twin against the Rust crate: tests/golden/colors/expected.json is what rust/css-color
+// makes of the corpus and of every name (written by its golden test with ANYCANVAS_BLESS=1);
 // recorders/ts/src/cssColor.ts must produce the same bytes and the same float32 bits, and know the
 // same names.
 import { describe, expect, test } from "bun:test"
@@ -14,7 +14,7 @@ const golden = JSON.parse(readFileSync(join(goldenDir, "colors", "expected.json"
 // JSON carries the shortest decimal that reads back to the float32; -0 folds to 0 (the dump folds it).
 const bits = (v: number[]): number[] => v.map(x => x === 0 ? 0 : Math.fround(x))
 
-describe("css color: TS == C++", () => {
+describe("css color: TS == Rust", () => {
   test("the golden covers the corpus and every name in both cases", () => {
     expect(golden.cases.length).toBeGreaterThan(golden.names.length * 2)
   })

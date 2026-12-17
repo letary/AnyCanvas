@@ -1,7 +1,7 @@
-//! The Rust twin against the C++ header: tests/golden/colors/expected.json is what
-//! anycanvas/css_color.h makes of the corpus and of every name (written by `anycanvas-golden
-//! --update`); this crate must produce the same bytes and the same float32 bits, and know the same
-//! names. The TS twin runs the same check in tests/ts/cssColor.test.ts.
+//! The color golden, tests/golden/colors: corpus.json (the syntax cases, by group) and every name, lower
+//! and UPPER case → expected.json, one line per input. The TS twin (tests/ts/cssColor.test.ts) must
+//! produce the same bytes and the same float32 bits from the same file, and know the same names.
+//! ANYCANVAS_BLESS=1 rewrites it after an intended change: review the diff.
 
 use std::path::Path;
 
@@ -9,28 +9,51 @@ use anycanvas_css_color::{parse, to_byte, to_rgba8, NAMED_COLORS};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
-struct Case {
-    #[serde(rename = "in")]
-    input: String,
-    rgba8: Option<String>,
-    rgba: Option<[f64; 4]>,
-}
-
-#[derive(Deserialize)]
 struct Golden {
     names: Vec<String>,
-    cases: Vec<Case>,
+    cases: Vec<serde_json::Value>,
+}
+
+fn read(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/colors").join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n")
 }
 
 fn golden() -> Golden {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/colors/expected.json");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    serde_json::from_str(&text).expect("expected.json")
+    serde_json::from_str(&read("expected.json")).expect("expected.json")
 }
 
-/// JSON carries the shortest decimal that reads back to the float32; -0 folds to 0 (the dump folds it).
-fn bits(v: [f32; 4]) -> [u32; 4] {
-    v.map(|x| if x == 0.0 { 0 } else { x.to_bits() })
+/// The text of expected.json as this crate makes it.
+fn rendered() -> String {
+    let corpus: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&read("corpus.json")).expect("corpus.json");
+    let names: Vec<&str> = NAMED_COLORS.iter().map(|(n, _)| *n).chain(["transparent", "clear"]).collect();
+    let syntax = corpus.values().flat_map(|g| g.as_array().expect("a group")).map(|v| v.as_str().expect("a string").to_owned());
+    let lines: Vec<String> = syntax
+        .chain(names.iter().flat_map(|n| [n.to_string(), n.to_uppercase()]))
+        .map(|input| {
+            let color = parse(&input);
+            let hex = color.map_or("null".to_owned(), |c| format!("\"{}\"", hex8(to_rgba8(c))));
+            let rgba = color.map_or("null".to_owned(), |c| {
+                // `+ 0.0` folds -0.
+                let [r, g, b, a] = [c.r, c.g, c.b, c.a].map(|v| v + 0.0);
+                format!("[{r},{g},{b},{a}]")
+            });
+            format!("{{\"in\":{},\"rgba8\":{hex},\"rgba\":{rgba}}}", serde_json::to_string(&input).unwrap())
+        })
+        .collect();
+    format!("{{\"names\":{},\n\"cases\":[\n{}\n]}}\n", serde_json::to_string(&names).unwrap(), lines.join(",\n"))
+}
+
+#[test]
+fn the_golden_is_what_the_crate_makes() {
+    let text = rendered();
+    if std::env::var_os("ANYCANVAS_BLESS").is_some() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/colors/expected.json");
+        return std::fs::write(path, text).expect("expected.json");
+    }
+    let expected = read("expected.json");
+    let differs = text.lines().zip(expected.lines()).find(|(a, b)| a != b);
+    assert!(text == expected, "{differs:?}");
 }
 
 fn hex8(v: u32) -> String {
@@ -44,22 +67,6 @@ fn the_golden_covers_the_corpus_and_every_name_in_both_cases() {
 }
 
 #[test]
-fn every_case_the_same_bytes_and_the_same_float32_bits() {
-    let g = golden();
-    let mut mismatches = Vec::new();
-    for c in &g.cases {
-        let got = parse(&c.input);
-        let got_hex = got.map(|v| hex8(to_rgba8(v)));
-        let got_bits = got.map(|v| bits([v.r, v.g, v.b, v.a]));
-        let want_bits = c.rgba.map(|v| bits(v.map(|x| x as f32)));
-        if got_hex != c.rgba8 || got_bits != want_bits {
-            mismatches.push(format!("{:?}: Rust {got_hex:?} {got_bits:?}, C++ {:?} {want_bits:?}", c.input, c.rgba8));
-        }
-    }
-    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
-}
-
-#[test]
 fn the_same_name_table() {
     let g = golden();
     // The golden lists the keywords with the names.
@@ -68,7 +75,7 @@ fn the_same_name_table() {
     ours.sort_unstable();
     theirs.sort_unstable();
     assert_eq!(ours, theirs);
-    // The table is binary-searched: it must be sorted as the header sorts it.
+    // The table is binary-searched: it must be sorted.
     assert!(NAMED_COLORS.windows(2).all(|w| w[0].0 < w[1].0), "NAMED_COLORS is not sorted");
     for (name, rgb) in NAMED_COLORS {
         assert_eq!(parse(name).map(to_rgba8), Some((rgb << 8) | 0xff), "{name}");

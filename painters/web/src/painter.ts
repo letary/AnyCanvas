@@ -2,10 +2,10 @@
 // browser, an OffscreenCanvas, node-canvas / @napi-rs/canvas. A loop with one case per command, no
 // state of its own: the list carries absolute transforms and resolved paints.
 //
-// Platform limits, stated: Canvas2D gradients only PAD (reflect / repeat draw as pad); a gradient
-// under a non-similarity transform (skew, non-uniform scale — SVG objectBoundingBox on a non-square
-// shape) is drawn by transforming the context, which also distorts a STROKE's pen; letterSpacing
-// applies where the context supports it (Chrome 99+, Safari 17+; not node-canvas).
+// Platform limits, stated: Canvas2D gradients only PAD (reflect / repeat draw as pad) and have no
+// transform, so an elliptical one (an SVG radial gradient on a non-square shape) is exact in a path's
+// fill and a circle of the same area in a stroke and in text; letterSpacing applies where the context
+// supports it (Chrome 99+, Safari 17+; not node-canvas).
 import type { DrawCommand, Paint, Stroke, Font, PathSeg, Matrix6, Color } from "./drawlist"
 
 /** The subset of CanvasRenderingContext2D the painter uses. */
@@ -85,10 +85,10 @@ const gradientStops = (g: any, paint: Paint & { stops: { offset: number, color: 
   for (const s of paint.stops) g.addColorStop(s.offset, cssColor(s.color))
 }
 
-// Sets fillStyle / strokeStyle + globalAlpha, then runs `draw`. A gradient with a general matrix is
-// drawn inside a context transform (the path, already built, is not affected — Canvas2D keeps paths
-// in device space).
-const withPaint = (ctx: Canvas2DLike, paint: Paint, which: "fill" | "stroke", draw: () => void): void => {
+// Sets fillStyle / strokeStyle + globalAlpha, then runs `draw`. An elliptical gradient (a general
+// matrix) is drawn inside a context transform when `draw` fills the path: that is built already and
+// stays where it is (Canvas2D keeps paths in device space). A pen or glyphs would be deformed by it.
+const withPaint = (ctx: Canvas2DLike, paint: Paint, which: "fill" | "stroke", draw: () => void, pathFill = false): void => {
   ctx.globalAlpha = paint.alpha
   if (paint.kind === "color") {
     ctx[which === "fill" ? "fillStyle" : "strokeStyle"] = cssColor(paint.color)
@@ -96,13 +96,13 @@ const withPaint = (ctx: Canvas2DLike, paint: Paint, which: "fill" | "stroke", dr
     return
   }
   const m = paint.matrix
-  if (isSimilarity(m)) {
+  if (!pathFill || isSimilarity(m)) {
     let g: any
     if (paint.kind === "linear") {
       const [x0, y0] = apply(m, 0, 0), [x1, y1] = apply(m, 1, 0)
       g = ctx.createLinearGradient(x0, y0, x1, y1)
     } else {
-      const s = Math.hypot(m[0], m[1])
+      const s = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]))
       const [cx, cy] = apply(m, 0, 0), [fx, fy] = apply(m, paint.fx, paint.fy)
       g = ctx.createRadialGradient(fx, fy, paint.r0 * s, cx, cy, s)
     }
@@ -152,7 +152,7 @@ export const paint = (ctx: Canvas2DLike, commands: DrawCommand[], hooks: Painter
         case "save": ctx.save(); saves++; break
         case "restore": if (saves > 0) { ctx.restore(); saves-- } break
         case "clip": buildPath(ctx, c.path); ctx.clip(c.rule as "nonzero" | "evenodd"); break
-        case "fillPath": buildPath(ctx, c.path); withPaint(ctx, c.paint, "fill", () => ctx.fill(c.rule as "nonzero" | "evenodd")); break
+        case "fillPath": buildPath(ctx, c.path); withPaint(ctx, c.paint, "fill", () => ctx.fill(c.rule as "nonzero" | "evenodd"), true); break
         case "strokePath": buildPath(ctx, c.path); applyStroke(ctx, c.stroke); withPaint(ctx, c.paint, "stroke", () => ctx.stroke()); break
         case "fillText": applyText(ctx, c, hooks); withPaint(ctx, c.paint, "fill", () => c.maxWidth > 0 ? ctx.fillText(c.text, c.x, c.y, c.maxWidth) : ctx.fillText(c.text, c.x, c.y)); break
         case "strokeText": applyText(ctx, c, hooks); applyStroke(ctx, c.stroke); withPaint(ctx, c.paint, "stroke", () => c.maxWidth > 0 ? ctx.strokeText(c.text, c.x, c.y, c.maxWidth) : ctx.strokeText(c.text, c.x, c.y)); break

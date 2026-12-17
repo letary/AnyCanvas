@@ -26,9 +26,9 @@
   <!-- core -->
   <rect x="336" y="96" width="208" height="108" rx="12" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.5"/>
   <text x="440" y="128" text-anchor="middle" font-weight="700" font-size="16" fill="#78350f">core</text>
-  <text x="440" y="150" text-anchor="middle" fill="#78350f">C++17, no platform code</text>
-  <text x="440" y="170" text-anchor="middle" fill="#78350f" font-size="12">interpreter · nanosvg · CSS · geometry</text>
-  <text x="440" y="188" text-anchor="middle" fill="#78350f" font-size="12">native, wasm, JNI</text>
+  <text x="440" y="150" text-anchor="middle" fill="#78350f">Rust, no platform code</text>
+  <text x="440" y="170" text-anchor="middle" fill="#78350f" font-size="12">interpreter · SVG · CSS · geometry</text>
+  <text x="440" y="188" text-anchor="middle" fill="#78350f" font-size="12">a crate, a C face for SVG</text>
 
   <!-- draw list -->
   <line x1="544" y1="150" x2="640" y2="150" stroke="#6b7280" stroke-width="2" marker-end="url(#arrow)"/>

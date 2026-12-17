@@ -1,0 +1,33 @@
+[package]
+name = "anycanvas"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+description = "One vector core for canvas drawings and SVG: an opcode stream or SVG markup in, one resolved draw list out"
+repository = "https://github.com/letary/AnyCanvas"
+
+[dependencies]
+anycanvas-css-color = { path = "../css-color" }
+# Trigonometry in Rust, not the platform's libm: the same input gives the same draw list, bit for
+# bit, on every platform.
+libm = "0.2"
+# encode: deflate for PNG, and the JPEG encoder; no default features, to keep mobile binaries small.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"], optional = true }
+jpeg-encoder = { version = "0.7", default-features = false, optional = true }
+
+[dev-dependencies]
+# Independent decoders that tests/encode.rs checks the encoder against.
+png = "0.18"
+zune-jpeg = "0.5"
+# tests/golden.rs reads the stream files; float_roundtrip parses numbers exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+# PNG / JPEG encoding (encode.rs).
+encode = ["dep:miniz_oxide", "dep:jpeg-encoder"]
+# The C face of include/anycanvas/anycanvas.h (capi.rs): SVG for a host written in another language.
+capi = []
+
+[lints.clippy]
+# `!(x > 0.0)` is how a NaN is caught with the rest.
+neg_cmp_op_on_partial_ord = "allow"

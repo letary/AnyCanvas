@@ -4,7 +4,8 @@
 import CoreGraphics
 import CoreText
 import XCTest
-import AnyCanvas
+import AnyCanvasPainter
+import AnyCanvasSpec
 
 final class TextTests: XCTestCase {
     static let black = PaintData.solid(alpha: 1, color: Color(r: 0, g: 0, b: 0, a: 1))

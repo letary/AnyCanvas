@@ -1,9 +1,8 @@
-//! The CSS color parser of AnyCanvas — the Rust twin of `core/include/anycanvas/css_color.h`: the
-//! same grammar, the same name table, the same float32 operations in the header's order, so both
-//! give the same bits (`tests/golden/colors` holds the three twins equal; the third is the
-//! TypeScript one in `recorders/ts/src/cssColor.ts`). No dependencies, `no_std`, no heap: a build
-//! tool that folds color literals at compile time (LeCodes' bundler) gets exactly the floats the
-//! runtime would compute.
+//! The CSS color parser of AnyCanvas, the one of canvas styles, SVG and LeCodes' UI styles. Its
+//! TypeScript twin (`recorders/ts/src/cssColor.ts`) has the same grammar, the same name table and the
+//! same float32 operations in the same order, so both give the same bits (`tests/golden/colors` holds
+//! them equal). No dependencies, `no_std`, no heap: a build tool that folds color literals at compile
+//! time (LeCodes' bundler) gets exactly the floats the runtime would compute.
 //!
 //! Grammar — case-insensitive, surrounding ASCII whitespace ignored:
 //!   `#rgb #rgba #rrggbb #rrggbbaa` · `rgb()` / `rgba()` (three or four arguments separated by
@@ -13,11 +12,10 @@
 //!   CSS Color 4 names · `transparent` · `clear` (the ONE non-CSS alias, = transparent).
 //! Numbers are CSS number tokens (`nan`, `inf`, `0x..` reject), a unit other than deg / rad / grad /
 //! turn rejects, a non-finite value rejects, out-of-range values clamp to 0..1. Anything else is
-//! not a color. A string stops at an embedded NUL, like the C string the header reads.
+//! not a color. A string stops at an embedded NUL, as a C string does.
 //!
-//! Floats are straight (non-premultiplied) float32 0..1. Rust never contracts `a * b + c` into an
-//! FMA on its own, and every `f32` operation rounds once, so the header's split statements are
-//! plain expressions here — in the header's order.
+//! Floats are straight (non-premultiplied) float32 0..1. Every `f32` operation rounds once (Rust never
+//! contracts `a * b + c` into an FMA on its own); the twin rounds in the same places.
 
 #![no_std]
 
@@ -198,12 +196,12 @@ fn parse_args(s: &[u8]) -> Option<([Arg; 4], usize)> {
             if equals_lower(unit, "deg") {
                 // degrees: the number as it is
             } else if equals_lower(unit, "rad") {
-                v = v * 180.0;
-                v = v / 3.14159265_f32;
+                v *= 180.0;
+                v /= core::f32::consts::PI;
             } else if equals_lower(unit, "turn") {
-                v = v * 360.0;
+                v *= 360.0;
             } else if equals_lower(unit, "grad") {
-                v = v * 0.9_f32;
+                v *= 0.9_f32;
             } else {
                 return None;
             }
@@ -234,7 +232,7 @@ fn hue_to_rgb(p: f32, q: f32, mut t: f32) -> f32 {
     let d = q - p;
     if t < 1.0_f32 / 6.0 {
         let mut m = d * 6.0;
-        m = m * t;
+        m *= t;
         return p + m;
     }
     if t < 0.5 {
@@ -243,7 +241,7 @@ fn hue_to_rgb(p: f32, q: f32, mut t: f32) -> f32 {
     if t < 2.0_f32 / 3.0 {
         let u = 2.0_f32 / 3.0 - t;
         let mut m = d * u;
-        m = m * 6.0;
+        m *= 6.0;
         return p + m;
     }
     p
@@ -258,7 +256,7 @@ fn from_bytes(r: u32, g: u32, b: u32, a: u32) -> Rgba {
 /// A CSS color → straight float32 RGBA, or `None` when `s` is not a color.
 pub fn parse(s: &str) -> Option<Rgba> {
     let s = s.as_bytes();
-    // The header reads a C string: it ends at the first NUL.
+    // It ends at the first NUL, as a C string does.
     let s = match s.iter().position(|&c| c == 0) {
         Some(nul) => &s[..nul],
         None => s,

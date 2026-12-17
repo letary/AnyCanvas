@@ -61,11 +61,6 @@ public enum PathVerb: Int32 {
     case close = 4
 }
 
-public enum ImageFormat: Int32 {
-    case png = 0
-    case jpeg = 1
-}
-
 /// The opcode stream: op id → the word after it.
 public enum Op: Int32 {
     case save = 0

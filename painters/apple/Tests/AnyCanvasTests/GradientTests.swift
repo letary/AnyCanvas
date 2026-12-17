@@ -4,7 +4,8 @@
 // reflect / repeat as "nothing outside the ramp" — these pin the opposite.
 import CoreGraphics
 import XCTest
-import AnyCanvas
+import AnyCanvasPainter
+import AnyCanvasSpec
 
 final class GradientTests: XCTestCase {
     static let red = Color(r: 1, g: 0, b: 0, a: 1), blue = Color(r: 0, g: 0, b: 1, a: 1)

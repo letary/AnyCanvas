@@ -1,5 +1,5 @@
 // The spec generator: reads spec/enums.h, spec/ops.h and spec/draw.h (the X-macro tables) and emits
-// the same values for TypeScript, Kotlin and Swift into spec/gen/. Run `bun spec/generate.ts`
+// the same values for TypeScript, Kotlin and Swift into spec/gen/ and for Rust into the core. Run `bun spec/generate.ts`
 // after a spec edit; `bun spec/generate.ts --check` fails when the committed files are stale (CI).
 //
 // The headers stay the single source: nothing here knows what an opcode means, only its name, id and
@@ -152,6 +152,33 @@ const emitSwift = (version: number, enums: EnumDef[], ops: OpDef[], draw: DrawDe
 const SWIFT_KEYWORDS = new Set(["repeat", "default", "in", "is", "as", "do", "if", "for", "case", "none"])
 const swiftCase = (name: string) => { const c = camel(name); return SWIFT_KEYWORDS.has(c) ? "`" + c + "`" : c }
 
+// Rust: the core's own copy (rust/anycanvas/src/spec.rs). An enum reads itself from a word of a
+// buffer (`from_word`: None for what is no value of it, NaN included) and knows its JSON name.
+const emitRust = (version: number, enums: EnumDef[], ops: OpDef[], draw: DrawDef[]): string => {
+  const out: string[] = [`// ${HEADER}`, "", `pub const SPEC_VERSION: i32 = ${version};`, ""]
+  const emitEnum = (name: string, members: { name: string, value: number }[], jsonName: (s: string) => string) => {
+    out.push("#[derive(Clone, Copy, Debug, PartialEq, Eq)]", "#[repr(u8)]", `pub enum ${name} {`)
+    for (const m of members) out.push(`    ${pascal(m.name)} = ${m.value},`)
+    out.push("}", "", `impl ${name} {`)
+    out.push("    pub fn from_word(w: f32) -> Option<Self> {", "        Some(match w as i32 {")
+    for (const m of members) out.push(m.value === 0 ? `            0 if w > -1.0 => Self::${pascal(m.name)},` : `            ${m.value} => Self::${pascal(m.name)},`)
+    out.push("            _ => return None,", "        })", "    }", "")
+    out.push("    pub fn name(self) -> &'static str {", "        match self {")
+    for (const m of members) out.push(`            Self::${pascal(m.name)} => ${JSON.stringify(jsonName(m.name))},`)
+    out.push("        }", "    }", "}", "")
+  }
+  for (const e of enums) emitEnum(e.name, e.members, s => s.toLowerCase())
+  emitEnum("Op", ops.map(o => ({ name: o.name, value: o.id })), camel)
+  emitEnum("Draw", draw.map(d => ({ name: d.name, value: d.id })), camel)
+  out.push("impl Op {")
+  out.push("    /// The fixed words after the op's id, and the words of one group of its repeat (0 = none; the")
+  out.push("    /// group count is then the last fixed word).")
+  out.push("    pub fn layout(self) -> (usize, usize) {", "        match self {")
+  for (const o of ops) out.push(`            Self::${pascal(o.name)} => (${o.args.length}, ${o.repeat.length}),`)
+  out.push("        }", "    }", "}", "")
+  return out.join("\n")
+}
+
 // ---- main ---------------------------------------------------------------------------------------
 
 const enumsSrc = read("enums.h"), opsSrc = read("ops.h"), drawSrc = read("draw.h")
@@ -165,6 +192,7 @@ const files: Record<string, string> = {
   "spec.ts": emitTs(version, enums, ops, draw),
   "Spec.kt": emitKotlin(version, enums, ops, draw),
   "Spec.swift": emitSwift(version, enums, ops, draw),
+  "../../rust/anycanvas/src/spec.rs": emitRust(version, enums, ops, draw),
 }
 
 const check = process.argv.includes("--check")
@@ -175,7 +203,7 @@ for (const [name, content] of Object.entries(files)) {
   const current = existsSync(path) ? readFileSync(path, "utf8") : null
   if (current === content) continue
   if (check) { console.error(`stale: spec/gen/${name} (run bun spec/generate.ts)`); stale++ }
-  else { writeFileSync(path, content); console.log(`wrote spec/gen/${name}`) }
+  else { writeFileSync(path, content); console.log(`wrote ${name.split("/").pop()}`) }
 }
 if (stale) process.exit(1)
 if (check) console.log(`spec/gen is fresh (${ops.length} ops, ${draw.length} draw commands, ${enums.length} enums, version ${version})`)

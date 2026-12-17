@@ -79,13 +79,6 @@ export const PathVerb = {
 export type PathVerb = (typeof PathVerb)[keyof typeof PathVerb]
 export const PathVerbName: readonly string[] = ["move", "line", "quad", "cubic", "close"]
 
-export const ImageFormat = {
-  PNG: 0,
-  JPEG: 1,
-} as const
-export type ImageFormat = (typeof ImageFormat)[keyof typeof ImageFormat]
-export const ImageFormatName: readonly string[] = ["png", "jpeg"]
-
 /** The opcode stream: op id → the word after it. */
 export const OP = {
   SAVE: 0,

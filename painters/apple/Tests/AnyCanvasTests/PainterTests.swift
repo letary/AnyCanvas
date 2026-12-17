@@ -3,7 +3,8 @@
 // painter test's, same coordinates and expectations as Skia.
 import CoreGraphics
 import XCTest
-import AnyCanvas
+import AnyCanvasPainter
+import AnyCanvasSpec
 
 final class PainterTests: XCTestCase {
     private let red = PaintData.solid(alpha: 1, color: Color(r: 1, g: 0, b: 0, a: 1))
@@ -103,7 +104,7 @@ final class PainterTests: XCTestCase {
     static func render(_ name: String, _ w: Int, _ h: Int) throws -> CGContext {
         let ctx = try Self.paint(w, h, try Golden.commands(name), hooks: StubHooks())
         try FileManager.default.createDirectory(at: Golden.outDir, withIntermediateDirectories: true)
-        if let png = AnyCanvas.encode(rgba: Surface.straightRGBA(ctx), width: w, height: h) {
+        if let png = Surface.png(ctx) {
             try png.write(to: Golden.outDir.appendingPathComponent("\(name).png"))
         }
         return ctx

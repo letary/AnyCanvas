@@ -1,7 +1,7 @@
 # AnyCanvas
 
 One vector core for canvas drawings and SVG. An app draws through a Canvas2D-shaped API or hands
-over SVG markup; a platform-free C++ core turns both into one **draw list**; a thin painter per
+over SVG markup; a platform-free core in Rust turns both into one **draw list**; a thin painter per
 platform replays it on the native 2D API. Same list everywhere, native text and pixels everywhere.
 
 ![AnyCanvas: recorders and SVG go into the core, the draw list goes out to the painters](docs/images/architecture.svg)
@@ -15,7 +15,7 @@ and by CoreGraphics (right):
   <img src="docs/images/shapes-coregraphics.png" width="32%" alt="the same draw list painted by the Apple painter on CoreGraphics">
 </p>
 
-SVG through the same core — nanosvg's shapes and gradients, plus `<text>` drawn with the platform's fonts:
+SVG through the same core, `<text>` drawn with the platform's fonts:
 
 <p>
   <img src="docs/images/tiger-skia.png" width="32%" alt="nanosvg's tiger, painted from the draw list">
@@ -27,74 +27,74 @@ SVG through the same core — nanosvg's shapes and gradients, plus `<text>` draw
 | piece | what it is |
 |---|---|
 | **opcode stream** | what a recorder writes: `Float32Array` + strings, the Canvas2D model (state, transforms, paths, fill / stroke / clip, text, images) plus gradients, dashes, fill rule, letter spacing. Defined in [spec/ops.h](spec/ops.h). |
-| **core** | C++17, no platform code: interprets the stream, parses SVG (nanosvg, extended with `<text>`), resolves CSS colors and fonts, turns arcs into cubics, normalizes gradients. C API in [anycanvas.h](core/include/anycanvas/anycanvas.h). Runs native, as wasm, behind JNI. |
-| **CSS colors** | ONE parser for canvas styles and SVG: [css_color.h](core/include/anycanvas/css_color.h), header-only C++17 (other engines include it by path, no linking) — hex 3/4/6/8, `rgb()` / `hsl()` in comma or space syntax, the 148 CSS Color 4 names, `transparent`, and `clear` (the one non-CSS alias). Its twins: `parseCssColor` in `anycanvas-recorder` (TypeScript) and the `anycanvas-css-color` crate in [rust/css-color](rust/css-color) (Rust, `no_std`, no dependencies — for build tools that fold color literals at compile time); `tests/golden/colors` holds the three bit-equal. |
+| **core** | the crate [rust/anycanvas](rust/anycanvas), no platform code and no state: interprets the stream, parses SVG, resolves CSS colors and fonts, turns arcs into cubics, normalizes gradients. Its trigonometry is the `libm` crate's, so a list is the same bits on every platform. |
+| **CSS colors** | ONE parser for canvas styles and SVG: the crate [rust/css-color](rust/css-color) (`no_std`, no dependencies) — hex 3/4/6/8, `rgb()` / `hsl()` in comma or space syntax, the 148 CSS Color 4 names, `transparent`, and `clear` (the one non-CSS alias). Its twin `parseCssColor` in `anycanvas-recorder` (TypeScript) is held bit-equal by `tests/golden/colors`. |
 | **draw list** | what the core emits: ten commands with everything resolved — absolute transforms, RGBA, `(family size weight italic)`, path verbs, alpha on the paint. Defined in [spec/draw.h](spec/draw.h). |
 | **painter** | a loop with one case per command on Canvas2D, `android.graphics`, tgfx or CoreGraphics. Fonts, shaping and image decoding are the platform's, through a few hooks. |
 
 The three headers under `spec/` are the single source of every id: `bun spec/generate.ts` emits
-them for TypeScript, Kotlin and Swift, painters switch over them exhaustively, and golden draw lists
+them for TypeScript, Kotlin, Swift and Rust, painters switch over them exhaustively, and golden draw lists
 pin the core's output. Text is never measured in the core, so goldens are deterministic.
 
 ## Use it
+
+```rust
+// Rust: the core
+let mut list = DrawList::new();                       // reusable: each call replaces its content
+anycanvas::interpret(&cmd, &refs, device_px_ratio, &mut list);
+let svg = Svg::parse(markup)?;                        // immutable, Send + Sync
+svg.draw(&mut list, 256.0, 256.0, Some(tint));        // fitted; then hand list.words() / strings() to a painter
+let file = anycanvas::encode::png(&rgba, w, h);       // feature `encode`
+```
 
 ```ts
 // TypeScript: record, then paint what the core returned (browser, OffscreenCanvas, node-canvas)
 const c = new Recorder()
 c.fillStyle = "#1e90ff"; c.roundRect(10, 10, 200, 80, 16).fill()
 c.font = "bold 24px Inter"; c.fillText("hello", 20, 60)
-const { cmd, refs } = c.stream()                 // → the core (native or wasm)
+const { cmd, refs } = c.stream()                      // → the core
 paint(ctx, readDrawList(words, strings), { image: id => surfaces[id] })
 ```
 
-```kotlin
-// Android
-val list = AnyCanvas().interpret(cmd, refs, scale = density)
-Painter(hooks).paint(Canvas(bitmap), list)
-core.parseSvg(markup)?.use { painter.paint(canvas, it.draw(w, h, tint = Color.RED)) }
-```
-
 ```c
-/* C: the host keeps the pixels; the core keeps the format */
-ac_interpret(ctx, cmd, len, refs, nrefs, scale, &list);   /* then replay `list` with your painter */
-ac_svg_draw(ctx, svg, w, h, 1, tint, &list);
-ac_encode(rgba, w, h, 0 /* png */, 100, &bytes);
+/* C: SVG for a host in another language (feature `capi`, include/anycanvas/anycanvas.h) */
+ac_svg* svg = ac_svg_parse(data, len);
+ac_drawlist list; ac_list* owner = ac_svg_draw(svg, 256, 256, NULL, &list);   /* replay it, then: */
+ac_list_free(owner); ac_svg_free(svg);
 ```
 
 ## Layout
 
 ```
-spec/              ops.h · draw.h · enums.h, generate.ts → gen/ (TS, Kotlin, Swift)
-core/              the library (C API + C++ internals), vendor/ nanosvg + stb
+spec/              ops.h · draw.h · enums.h, generate.ts → gen/ (TS, Kotlin, Swift) and the core's spec.rs
+rust/anycanvas/    the core: interpret.rs, svg/, list.rs, font.rs, json.rs; features encode (PNG / JPEG), capi
+rust/css-color/    the CSS color parser
+include/           the C face, anycanvas.h
 recorders/ts/      Recorder (npm anycanvas-recorder)
-rust/css-color/    the Rust twin of css_color.h (crate anycanvas-css-color; cargo test = the color golden)
 painters/web/      reader + Canvas2D painter (npm anycanvas-web); replay.ts = the DIRECT painter:
                    an opcode stream on a Canvas2D context with no core (a page with no wasm)
-painters/android/  Kotlin painter + JNI binding, a Gradle library; demo/ = the on-device check app
-painters/tgfx/     C++ painter sources, compiled by the including build
-painters/apple/    Swift painter over CoreGraphics + CoreText and the Swift binding (SwiftPM, the manifest at the
-                   repo root: products AnyCanvasPainter / AnyCanvas, acpaint); demo/ = the on-device check app
-tools/acdump       draw lists and reference PNGs from the command line
-tests/             ctest (unit + css_color + golden), bun (recorder, reader, painter, color twin), cargo (color twin),
-                   golden/ (the corpus; golden/colors: the color corpus + the C++ parser's answers)
+painters/android/  Kotlin painter + the SVG binding (JNI over the C face), a Gradle library
+painters/tgfx/     C++ painter sources with their own reader, compiled by the including build
+painters/apple/    Swift painter over CoreGraphics + CoreText (SwiftPM, the manifest at the repo root)
+tests/             bun (recorder, reader, painter, color twin), golden/ (the corpus the tests of every language read)
 docs/images/       this README's pictures; `bun tests/ts/readme-images.ts` regenerates them from the goldens
 ```
+
+A core is linked by its embedder: the Android and Apple packages carry the painter, not a binary.
 
 ## Build and test
 
 ```
-./build.ps1  |  ./build.sh          core + tools + ctest (MSVC / clang / gcc, Ninja)
+cargo test --all-features           the core, the goldens, the encoder, colors
+ANYCANVAS_BLESS=1 cargo test        rewrite the goldens after an intended change — review the diff
+cargo run --example dump -- a.svg   the draw list of an SVG as JSON
 bun install && bun test tests/ts    recorder, reader, web painter on Skia
-./build.ps1 -Update                 rewrite the goldens after an intended change — review the diff
-painters/android: ./gradlew :anycanvas:assembleRelease · :demo:assembleDebug (16 goldens on the phone)
-swift test                          reader, core goldens, painter pixels on the Mac (CoreGraphics is the same API there)
-xcodebuild test -scheme AnyCanvas-Package -destination 'platform=iOS Simulator,name=iPhone 17'
-swift run acpaint list.bin out.png  a draw list or SVG painted by CoreGraphics
-build/acdump svg file.svg           the draw list of an SVG; `png file.svg out.png` = a CPU reference raster
+painters/android: ./gradlew :anycanvas:assembleRelease
+swift test                          reader and painter pixels on the Mac (CoreGraphics is the same API there)
+swift run acpaint list.bin out.png  a draw list painted by CoreGraphics
 ```
 
-Goldens are byte-equal on the platform that wrote them and numerically equal (±1e-4) elsewhere:
-float trig differs in the last digits between libms.
+The core's goldens are byte-equal on every platform.
 
 ## Limits
 
@@ -103,19 +103,12 @@ float trig differs in the last digits between libms.
   `letterSpacing` on the web needs Chrome 99+ / Safari 17+. Gradient stops with alpha 0 take their
   neighbour's RGB in the core, so straight-alpha interpolators (Skia, tgfx) fade like the browser's
   premultiplied one; stops with partial alpha still differ slightly between the two.
-- SVG is nanosvg's model plus text: shapes, gradients, dashes, transforms, opacity, a tint override,
-  `<text>` / `<tspan>` with anchor, baseline and letter-spacing. A `<tspan>` without a position
-  merges into its run (no metrics in the core). No `textPath`, filters, masks, patterns or CSS
-  beyond class selectors.
-- SVG colors use the canvas grammar (a color's own alpha times the `*-opacity`); an invalid color
-  ignores the declaration, as in a browser; `currentColor` is not supported (the inherited paint
-  stays).
+- SVG: shapes, gradients (attributes inherited through `href`), dashes, transforms, opacity,
+  `paint-order`, a tint override, the `<style>` rules of one class, `<text>` / `<tspan>` with anchor,
+  baseline and letter-spacing. A `<tspan>` without a position merges into its run (no metrics in the
+  core), a `textPath` is drawn straight. No `<use>`, clips, masks, patterns, markers, filters or images:
+  what they refer to is skipped, not drawn in place.
+- SVG colors use the canvas grammar (a color's own alpha times the `*-opacity`); an invalid value
+  ignores the declaration, as in a browser.
 
-## Status
-
-Built and tested: spec + generator, core, TS recorder and painter, Android painter + JNI (AAR, checked
-on a phone), SVG text, the Apple painter + binding (SwiftPM; 48 tests on the Mac and the iPhone
-simulator, the cross-painter reference against nanosvgrast). Written, compiled by its host build: the
-tgfx painter. Not started: the Kotlin and Swift recorders.
-
-MIT. nanosvg is zlib, stb_image_write public domain.
+MIT.

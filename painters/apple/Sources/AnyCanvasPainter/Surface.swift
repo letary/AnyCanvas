@@ -1,10 +1,10 @@
 // A bitmap surface for the painter: a CGBitmapContext in the painter's sRGB space whose BASE
 // transform is the y-flip, so a y-down draw list lands top-down, and its pixels back as straight
-// RGBA8 (what a host's readPixels / the core's ac_encode want). The tests paint into these; a host
-// keeps one per surface id.
+// RGBA8 (what a host's readPixels wants). The tests paint into these; a host keeps one per surface id.
 import Accelerate
 import CoreGraphics
 import Foundation
+import ImageIO
 
 public enum Surface {
     /// A transparent pw × ph premultiplied-RGBA8 context, y-down (the flip is its base CTM).
@@ -51,4 +51,13 @@ public enum Surface {
 
     /// A CGImage of the context's current pixels (copy-on-write: free until the context is drawn to again).
     public static func image(_ ctx: CGContext) -> CGImage? { ctx.makeImage() }
+
+    /// The context's pixels as PNG bytes (ImageIO); nil on failure.
+    public static func png(_ ctx: CGContext) -> Data? {
+        guard let image = ctx.makeImage() else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out as CFMutableData, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
+    }
 }

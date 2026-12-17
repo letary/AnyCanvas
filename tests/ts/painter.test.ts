@@ -47,6 +47,17 @@ describe("web painter", () => {
     expect(top[0]).toBeGreaterThan(bottom[0] + 60)
   })
 
+  test("an elliptical gradient does not deform the pen of a stroke", () => {
+    const ctx = createCanvas(40, 40).getContext("2d") as any
+    const stops = [{ offset: 0, color: [1, 0, 0, 1] }, { offset: 1, color: [1, 0, 0, 1] }]
+    const gradient = { kind: "radial", alpha: 1, matrix: [0, 5, -15, 0, 20, 20], fx: 0, fy: 0, r0: 0, spread: "pad", stops }
+    const stroke = { width: 4, join: "miter", cap: "butt", miterLimit: 4, dashOffset: 0, dash: [] }
+    paint(ctx, [{ cmd: "strokePath", stroke, paint: gradient, path: [["M", 5, 20], ["L", 35, 20]] } as any])
+    expect(pixel(ctx, 20, 21)).toEqual([255, 0, 0, 255])
+    expect(pixel(ctx, 20, 24)).toEqual([0, 0, 0, 0])
+    expect(pixel(ctx, 37, 20)).toEqual([0, 0, 0, 0])
+  })
+
   test("a list-level clip does not outlive the paint (the next clearRect + replay cover the whole surface)", () => {
     const ctx = createCanvas(8, 8).getContext("2d") as any
     const fill = (color: [number, number, number, number]): DrawCommand => ({ cmd: "fillPath", rule: "nonzero", paint: { kind: "color", alpha: 1, color }, path: [["M", 0, 0], ["L", 8, 0], ["L", 8, 8], ["L", 0, 8], ["Z"]] })

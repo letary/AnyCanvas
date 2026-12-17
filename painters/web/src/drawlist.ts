@@ -110,7 +110,7 @@ export const readDrawList = (words: Float32Array, strings: readonly string[]): D
   return out
 }
 
-/** The core's JSON dump (ac_drawlist_json / acdump) → commands. */
+/** The core's JSON dump → commands. */
 export const parseDrawListJson = (text: string): DrawCommand[] => {
   const v = JSON.parse(text)
   if (!Array.isArray(v)) throw new Error("draw list JSON: expected an array")
@@ -118,7 +118,7 @@ export const parseDrawListJson = (text: string): DrawCommand[] => {
   return v as DrawCommand[]
 }
 
-/** The binary file acdump / the golden test write: u32 wordCount, f32 words, u32 stringCount, (u32 len, utf8)*. */
+/** The binary file the golden test writes: u32 wordCount, f32 words, u32 stringCount, (u32 len, utf8)*. */
 export const readDrawListBinary = (bytes: Uint8Array): { words: Float32Array, strings: string[] } => {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let pos = 0

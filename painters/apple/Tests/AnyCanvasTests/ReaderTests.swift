@@ -2,11 +2,12 @@
 // commands its JSON dump describes (the twin of tests/ts/drawlist.test.ts). This is what keeps the
 // Apple painter honest about the wire format.
 import XCTest
-import AnyCanvas
+import AnyCanvasPainter
+import AnyCanvasSpec
 
 final class ReaderTests: XCTestCase {
     func testThereAreGoldens() throws {
-        XCTAssertGreaterThan(try Golden.names().count, 0, "build the core and run the golden test first")
+        XCTAssertGreaterThan(try Golden.names().count, 0, "tests/golden/expected is empty")
     }
 
     func testBinaryEqualsJsonOnEveryGolden() throws {
@@ -15,10 +16,6 @@ final class ReaderTests: XCTestCase {
             let json = Golden.froundTree(try JSONSerialization.jsonObject(with: Data(try Golden.expectedJson(name).utf8)))
             XCTAssertTrue(Golden.exactlyEqual(bin, json), "\(name): the binary decodes differently from the JSON")
         }
-    }
-
-    func testSpecVersionsAgree() {
-        XCTAssertEqual(AnyCanvas.coreSpecVersion, specVersion)
     }
 
     func testUnknownCommandIsSkippedAndTruncationThrows() throws {
@@ -33,10 +30,5 @@ final class ReaderTests: XCTestCase {
     func testBadPathVerbThrowsAtDecode() throws {
         XCTAssertThrowsError(try PathData(words: [7, 1, 2]).segments())
         XCTAssertEqual(try PathData(words: [0, 1, 2, 4]).segments(), [.move(1, 2), .close])
-    }
-
-    func testFontParseMatchesTheInterpreter() {
-        let f = AnyCanvas.parseFont("italic bold 24px Inter, sans-serif")
-        XCTAssertEqual(f, FontData(family: "Inter", size: 24, weight: 700, italic: true))
     }
 }

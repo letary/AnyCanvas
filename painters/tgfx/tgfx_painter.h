@@ -3,7 +3,7 @@
 // registered fonts and the host's shaping apply to canvas text exactly as to UI text.
 #pragma once
 
-#include "drawlist.h"   // anycanvas-internal (core/src)
+#include "drawlist.h"
 
 #include <functional>
 #include <memory>

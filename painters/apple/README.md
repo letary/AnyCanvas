@@ -1,15 +1,12 @@
 # painters/apple
 
-The Swift painter over CoreGraphics + CoreText, and the Swift binding of the core, as one SwiftPM
-package whose manifest is the repo's `Package.swift` (a target's path must be inside the package, and
-`core/` and `spec/gen` are shared with every other painter). iOS 15+ and macOS 12+: the painter uses no
-UIKit / AppKit, so the same code paints a `UIView`'s context, a bitmap surface, or a test on the Mac.
+The Swift painter over CoreGraphics + CoreText, as one SwiftPM package whose manifest is the repo's
+`Package.swift` (a target's path must be inside the package, and `spec/gen` is shared with every
+other painter). iOS 15+ and macOS 12+: the painter uses no UIKit / AppKit, so the same code paints a
+`UIView`'s context, a bitmap surface, or a test on the Mac.
 
 ```swift
-import AnyCanvas
-
-let core = AnyCanvas()                                        // one per thread of use
-let list = core.interpret(cmd: stream.cmd, refs: stream.refs, scale: Float(screen.scale))
+import AnyCanvasPainter
 
 struct Hooks: PainterHooks {
     func font(_ f: FontData) -> CTFont { FontRegistry.get(f) ?? Fonts.resolve(f) }   // registered fonts first
@@ -17,29 +14,23 @@ struct Hooks: PainterHooks {
 }
 let painter = Painter(hooks: Hooks())
 
+let list = DrawList(words: words, strings: strings)           // a list the core produced
 let ctx = Surface.makeContext(width: pw, height: ph)!         // sRGB, transparent, y-down (the flip is its base CTM)
 try painter.paint(ctx, list)                                  // or painter.paint(ctx, commands)
-let rgba = Surface.straightRGBA(ctx)                          // straight RGBA8 for ac_encode / a texture
+let rgba = Surface.straightRGBA(ctx)                          // straight RGBA8 for a texture
 let image = Surface.image(ctx)                                // a CGImage snapshot (copy-on-write)
-
-if let svg = core.parseSvg(markup) { try painter.paint(ctx, svg.draw(width: w, height: h, tint: red)) }
 
 // In a UIView: draw(_ rect:)'s context is already y-down — paint straight into it.
 override func draw(_ rect: CGRect) { try? painter.paint(UIGraphicsGetCurrentContext()!, commands) }
 ```
 
-Two products. **`AnyCanvasPainter`** is Swift only (the reader `DrawList` / `DrawCommand`, `Painter`,
-`PainterHooks`, `Fonts`, `TextLine`, `Surface`) — for a host that links the core ITSELF and hands the
-painter the words the core produced; LeCodes does that (its runtime carries the core, exactly as
-`anycanvas.externalCore` does on Android), so a second core from this package would collide at the
-static link. **`AnyCanvas`** adds the C++ core as the Clang module `CAnyCanvas`
-(`core/include/module.modulemap` — only `anycanvas.h`, `css_color.h` is C++) and its Swift binding
-(`interpret`, `parseSvg` / `draw`, `looksLikeSvg`, `encode`, `json`, `parseFont`): the standalone
-library. `acpaint` (an executable, macOS) paints a golden `.bin` or an SVG to a PNG.
-
-The generated enums come from `spec/gen/Spec.swift` (the target `AnyCanvasSpec`, never a copy): the
-painter's `switch` over `DrawCommand` has no `default`, so a new draw command fails to compile here
-until it is handled.
+Two library products, Swift only. **`AnyCanvasPainter`**: the reader `DrawList` / `DrawCommand`,
+`Painter`, `PainterHooks`, `Fonts`, `TextLine`, `Surface`. **`AnyCanvasSpec`**: the generated enums
+from `spec/gen/Spec.swift` (never a copy): the painter's `switch` over `DrawCommand` has no `default`,
+so a new draw command fails to compile here until it is handled. The core is Rust (`rust/anycanvas`)
+and has no Swift binding here: the host links it and hands the painter its lists (LeCodes: the
+runtime, and `SvgDocument` in `hosts/apple/lecodes-core` over the C API). `acpaint` (an executable,
+macOS) paints a `.bin` draw list to a PNG.
 
 ## How it paints
 
@@ -74,23 +65,15 @@ until it is handled.
 ```
 swift test
 xcodebuild test -scheme AnyCanvas-Package -destination 'platform=iOS Simulator,name=iPhone 17'
-./build.sh                                                  # the CMake build: acdump for the cross-painter test
 swift run acpaint tests/golden/expected/svg-23.bin tiger.png --size 494 800 --white
 ```
 
-The corpus is read from `tests/golden` through `#filePath` (the simulator sees the Mac's files).
-`ReaderTests` decode every golden's `.bin` to the very commands its `.json` describes;
-`CoreGoldenTests` run every stream and SVG through the C API and compare with the expected JSON
-(byte-equal, or numerically equal — Apple's libm moves the last digits of float trig);
-`PainterTests` pin the transform deltas in pixels (the Android cases), the shapes golden's colors at
-the web painter's coordinates, every golden replayed (PNGs in `tests/out/apple`), determinism, the
-clip and restore guards; `GradientTests` the axis, the focal point, `r0`, gradient strokes, the three
-spreads; `TextTests` the ink under align / baseline / letterSpacing / maxWidth, the outline, gradient
-text, the font hook and the default resolution; `ImageTests` the crop, the orientation, alpha, the
-encode round trip through ImageIO; `CrossPainterTests` (macOS) five shapes-only SVGs against
-`acdump png` — mean channel error under 1/255 away from edges.
-
-`demo/` is the on-device check (the Android demo's twin): an Xcode project that bundles `tests/golden`,
-runs every golden through the core, compares the JSON, and paints each list on screen. For a phone,
-put `DEVELOPMENT_TEAM = <your team id>` in `demo/Local.xcconfig` (gitignored; `Signing.xcconfig`
-includes it optionally) — the team never lands in the committed project.
+The input is the golden draw lists `tests/golden/expected/*.bin` (the Rust golden test writes them),
+read through `#filePath` (the simulator sees the Mac's files); the core itself is tested in Rust.
+`ReaderTests` decode every `.bin` to the very commands its `.json` describes; `PainterTests` pin the
+transform deltas in pixels (the Android cases), the shapes golden's colors at the web painter's
+coordinates, every golden replayed (PNGs in `tests/out/apple`), determinism, the clip and restore
+guards; `GradientTests` the axis, the focal point, `r0`, gradient strokes, the three spreads;
+`TextTests` the ink under align / baseline / letterSpacing / maxWidth, the outline, gradient text,
+the font hook and the default resolution; `ImageTests` the crop, the orientation, alpha, straight
+pixels.

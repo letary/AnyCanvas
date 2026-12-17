@@ -1,6 +1,6 @@
 // AnyCanvas spec — the small enums shared by the opcode stream (input) and the draw list (output).
-// THE source of truth: spec/generate.ts emits the same values for TypeScript, Kotlin and Swift
-// (spec/gen/*), and core reads them as C++ enums (core/src/spec.h). A value here is a wire value:
+// THE source of truth: spec/generate.ts emits the same values for TypeScript, Kotlin, Swift (spec/gen/*)
+// and Rust (the core's spec.rs); the tgfx painter reads them as C++ enums. A value here is a wire value:
 // never renumber without bumping ANYCANVAS_SPEC_VERSION (spec/ops.h).
 //
 // Format: ANYCANVAS_ENUM_<NAME>(X) with X(MEMBER, value). Member order = declaration order.
@@ -60,11 +60,6 @@
   X(CUBIC, 3) \
   X(CLOSE, 4)
 
-// Encoded image formats (ac_encode).
-#define ANYCANVAS_ENUM_IMAGE_FORMAT(X) \
-  X(PNG, 0) \
-  X(JPEG, 1)
-
 // Every enum, for the generator and the C++ side: E(EnumName, ANYCANVAS_ENUM_MACRO).
 #define ANYCANVAS_ENUMS(E) \
   E(LineJoin, ANYCANVAS_ENUM_LINE_JOIN) \
@@ -75,5 +70,4 @@
   E(Spread, ANYCANVAS_ENUM_SPREAD) \
   E(Gradient, ANYCANVAS_ENUM_GRADIENT) \
   E(Paint, ANYCANVAS_ENUM_PAINT) \
-  E(PathVerb, ANYCANVAS_ENUM_PATH_VERB) \
-  E(ImageFormat, ANYCANVAS_ENUM_IMAGE_FORMAT)
+  E(PathVerb, ANYCANVAS_ENUM_PATH_VERB)

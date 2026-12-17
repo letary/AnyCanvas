@@ -1,13 +1,12 @@
-// The CSS color parser — the TypeScript twin of core/include/anycanvas/css_color.h: the same grammar,
-// the same name table, float32 emulated op for op (Math.fround, in the header's order), so both give
-// the same bits; tests/golden/colors holds them equal (tests/ts/cssColor.test.ts). Standalone: no
+// The CSS color parser — the TypeScript twin of rust/css-color: the same grammar, the same name
+// table, float32 emulated op for op (Math.fround, in the crate's order), so both give the same bits; tests/golden/colors holds them equal (tests/ts/cssColor.test.ts). Standalone: no
 // imports, no DOM, nothing at the top level but const declarations (the SDK vendors this file, and
 // its bundler drops top-level side effects).
 //
-// Grammar (the header has the full text): #rgb #rgba #rrggbb #rrggbbaa · rgb() / rgba() · hsl() /
+// Grammar (the crate has the full text): #rgb #rgba #rrggbb #rrggbbaa · rgb() / rgba() · hsl() /
 // hsla() · the 148 CSS Color 4 names · transparent · clear (the ONE non-CSS alias, = transparent).
 // Case-insensitive, surrounding ASCII whitespace ignored; a string stops at an embedded NUL, like the
-// C string the header reads. Numbers are CSS number tokens (nan / inf / hex reject), units only
+// C string does. Numbers are CSS number tokens (nan / inf / hex reject), units only
 // deg / rad / grad / turn, out-of-range values clamp. Anything else is null.
 
 /** A color: straight float32 RGBA, 0..1. */
