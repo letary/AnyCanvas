@@ -3,3 +3,9 @@
 [workspace]
 resolver = "3"
 members = ["rust/anycanvas", "rust/css-color"]
+
+# The tests that bound a hostile document's cost in wall time (svg.rs: a `<use>` that never runs away, a
+# pile of anything is linear) run the parser optimized: unoptimized, CI's macOS runner took 27 s where a
+# desktop takes 8. Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 2
